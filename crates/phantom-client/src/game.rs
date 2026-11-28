@@ -120,6 +120,8 @@ mod dispense_fixture;
 mod dispenser;
 mod dragon;
 mod dynamic_lights;
+mod skin_sync;
+mod voice;
 mod emote_wheel;
 mod emotes;
 mod enchant_effects;
@@ -2813,6 +2815,15 @@ struct Game<'a> {
     player_autosaves: phantom_client::lan::playerdata::Autosaves,
     session_lock: Option<phantom_client::save::SessionLock>,
     audio: Audio,
+    voice: phantom_client::voice::VoiceChat,
+    voice_ptt: bool,
+    voice_muted: bool,
+    p2p: phantom_client::p2p::P2pTransport,
+    synced_skins: HashMap<u128, (Vec<u8>, bool, Option<Vec<u8>>)>,
+    skin_sync_sent: bool,
+    host_skin_cache: HashMap<u128, Vec<u8>>,
+    death_waypoint: Option<([f64; 3], Dim)>,
+    custom_waypoint: Option<([f64; 3], Dim)>,
     music: phantom_client::music::MusicManager,
     /// The tracks native mods play over the music (`native_music_layers`).
     music_layers: phantom_client::music::MusicLayers,
@@ -19435,6 +19446,7 @@ impl Game<'_> {
                     // menu) takes the wheel only when no screen is open; a
                     // book, lectern, sign or prompt drawn over gameplay is one.
                     if self.hotbar_takes_wheel()
+                        && !self.extras_zoom_wheel(d)
                         && !self.native_wheel_event(d)
                         && let Some((wheel, (horizontal_steps, vertical_steps))) = self
                             .mouse
@@ -20064,6 +20076,11 @@ impl Game<'_> {
                         return Ok(());
                     };
                     self.native_key_event(key, event.state == ElementState::Pressed, event.repeat);
+                    if !event.repeat {
+                        self.extras_zoom_key(key, event.state == ElementState::Pressed);
+                        self.voice_key(key, event.state == ElementState::Pressed);
+                        self.waypoint_key(key, event.state == ElementState::Pressed);
+                    }
                     // Screen.keyPressed sees the physical key, repeats included.
                     if event.state == ElementState::Pressed
                         && self.screen == Screen::Inventory
@@ -20643,6 +20660,15 @@ impl<'a> Game<'a> {
             entity_vertices: Vec::new(),
             dynamic_lights: Vec::new(),
             luminance: Default::default(),
+            voice: Default::default(),
+            voice_ptt: false,
+            voice_muted: false,
+            p2p: Default::default(),
+            synced_skins: HashMap::new(),
+            skin_sync_sent: false,
+            host_skin_cache: HashMap::new(),
+            death_waypoint: None,
+            custom_waypoint: None,
             see_through_vertices: Vec::new(),
             shadow_only_vertices: Default::default(),
             entity_spans: Default::default(),

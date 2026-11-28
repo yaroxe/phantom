@@ -406,6 +406,134 @@ pub fn load_current_skin(path: &str) -> RgbaImage {
         .unwrap_or_else(|_| RgbaImage::new(64, 64))
 }
 
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut val = 0u32;
+    let mut bits = -8i32;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() || b == b'=' {
+            continue;
+        }
+        let d = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return Err("Некорректный base64".into()),
+        };
+        val = (val << 6) | u32::from(d);
+        bits += 6;
+        if bits >= 0 {
+            out.push(((val >> bits) & 0xFF) as u8);
+            bits -= 8;
+        }
+    }
+    Ok(out)
+}
+
+pub fn import_skin_from_nick_or_url(
+    input: &str,
+    library_dir: &Path,
+    game_dir: &Path,
+    phantom_dir: &Path,
+) -> Result<(String, PathBuf, bool), String> {
+    let agent = ureq::AgentBuilder::new()
+        .user_agent("phantom/phantom-launcher/1.2")
+        .timeout(std::time::Duration::from_secs(15))
+        .build();
+
+    let (skin_name, png_url, is_slim) = if input.starts_with("http://") || input.starts_with("https://") {
+        let name = input
+            .rsplit('/')
+            .next()
+            .and_then(|s| s.split('?').next())
+            .unwrap_or("custom_url")
+            .trim_end_matches(".png")
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '))
+            .collect::<String>();
+        let name = if name.is_empty() { "imported_skin".to_string() } else { name };
+        (name, input.to_string(), false)
+    } else {
+        let nick: String = input
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if nick.is_empty() {
+            return Err("Введите корректный ник Minecraft".into());
+        }
+        let prof_url = format!("https://api.mojang.com/users/profiles/minecraft/{nick}");
+        let prof_json: serde_json::Value = agent
+            .get(&prof_url)
+            .call()
+            .map_err(|e| format!("Игрок «{nick}» не найден ({e})"))?
+            .into_json()
+            .map_err(|e| format!("Ошибка ответа Mojang: {e}"))?;
+        let uuid = prof_json["id"]
+            .as_str()
+            .ok_or_else(|| format!("Игрок «{nick}» не найден"))?;
+        let real_name = prof_json["name"].as_str().unwrap_or(&nick).to_string();
+
+        let sess_url = format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}");
+        let sess_json: serde_json::Value = agent
+            .get(&sess_url)
+            .call()
+            .map_err(|e| format!("Ошибка сессии Mojang: {e}"))?
+            .into_json()
+            .map_err(|e| format!("Ошибка профиля: {e}"))?;
+
+        let b64 = sess_json["properties"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|p| p["name"] == "textures"))
+            .and_then(|p| p["value"].as_str())
+            .ok_or("У игрока нет текстуры скина")?;
+
+        let decoded = decode_base64(b64)?;
+        let tex_json: serde_json::Value =
+            serde_json::from_slice(&decoded).map_err(|e| format!("Ошибка декодирования текстуры: {e}"))?;
+        let url = tex_json["textures"]["SKIN"]["url"]
+            .as_str()
+            .ok_or("URL скина не найден")?
+            .to_string();
+        let slim = tex_json["textures"]["SKIN"]["metadata"]["model"]
+            .as_str()
+            .is_some_and(|m| m == "slim");
+        (real_name, url, slim)
+    };
+
+    let mut png_bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut agent
+            .get(&png_url)
+            .call()
+            .map_err(|e| format!("Не удалось скачать PNG: {e}"))?
+            .into_reader(),
+        &mut png_bytes,
+    )
+    .map_err(|e| format!("Ошибка чтения PNG: {e}"))?;
+
+    let img = image::load_from_memory(&png_bytes)
+        .map_err(|e| format!("Файл не является корректным PNG скином: {e}"))?;
+    let conv = convert_64x32_to_64x64(&img.to_rgba8());
+
+    let _ = fs::create_dir_all(library_dir);
+    let _ = fs::create_dir_all(game_dir);
+    let _ = fs::create_dir_all(phantom_dir);
+
+    let lib_path = library_dir.join(format!("{skin_name}.png"));
+    conv.save(&lib_path).map_err(|e| format!("Ошибка сохранения: {e}"))?;
+    let _ = conv.save(game_dir.join("custom_skin.png"));
+    let _ = conv.save(phantom_dir.join("custom_skin.png"));
+    let _ = conv.save(phantom_dir.join("skin.png"));
+
+    let slim_str = if is_slim { "true" } else { "false" };
+    let _ = fs::write(game_dir.join("custom_skin_slim.txt"), slim_str);
+    let _ = fs::write(phantom_dir.join("custom_skin_slim.txt"), slim_str);
+
+    Ok((skin_name, lib_path, is_slim))
+}
+
 pub fn ensure_skins_library(library_dir: &Path) {
     let _ = fs::create_dir_all(library_dir);
     // Delete obsolete or explicitly removed skins
@@ -712,6 +840,68 @@ pub fn render(app: &mut App, ui: &mut Ui, _t: f32) {
                             app.skin_card_cache.clear();
                             app.cfg.save();
                             app.status = Some((true, "Пользовательский скин успешно загружен!".into()));
+                        }
+                    }
+
+                    ui.add_space(6.0);
+
+                    // 4b. Import skin by Minecraft nickname or direct PNG URL
+                    ui.label(
+                        RichText::new("Импорт по нику Minecraft или URL:")
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    );
+                    ui.add_space(2.0);
+                    let mut do_import = false;
+                    ui.horizontal(|ui| {
+                        let input_w = (ui.available_width() - 78.0).max(100.0);
+                        let resp = ui.add_sized(
+                            [input_w, 26.0],
+                            egui::TextEdit::singleline(&mut app.skin_import_input)
+                                .hint_text("Ник или https://..."),
+                        );
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            do_import = true;
+                        }
+                        if app.skin_importing {
+                            ui.spinner();
+                        } else {
+                            let imp_btn = egui::Button::new(
+                                RichText::new("⬇ Импорт")
+                                    .size(11.0)
+                                    .color(theme::BG)
+                                    .strong(),
+                            )
+                            .fill(theme::YELLOW)
+                            .rounding(Rounding::same(4.0));
+                            if ui
+                                .add_sized([72.0, 26.0], imp_btn)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                do_import = true;
+                            }
+                        }
+                    });
+                    if do_import && !app.skin_importing {
+                        let query = app.skin_import_input.trim().to_string();
+                        if !query.is_empty() {
+                            app.skin_importing = true;
+                            let tx = app.tx.clone();
+                            let ctx = ui.ctx().clone();
+                            let lib_dir = library_dir.clone();
+                            let game_dir = PathBuf::from(app.cfg.game_dir());
+                            let phantom_dir = PathBuf::from(&app.cfg.phantom_dir);
+                            std::thread::spawn(move || {
+                                let res = import_skin_from_nick_or_url(
+                                    &query,
+                                    &lib_dir,
+                                    &game_dir,
+                                    &phantom_dir,
+                                );
+                                let _ = tx.send(crate::app::Msg::SkinImport(res));
+                                ctx.request_repaint();
+                            });
                         }
                     }
 

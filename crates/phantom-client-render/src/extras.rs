@@ -190,6 +190,16 @@ pub struct Extras {
     /// painted texel of a player's outer layer drawn as a slab
     /// (`phantom_client::mobs::skin_layers`).
     pub three_d_skin_layers: bool,
+    /// Proximity Voice Chat (`voice.rs`): hold V to talk, M to mute.
+    pub voice_chat: bool,
+    /// Voice Chat HUD indicator (`Кто говорит` / mic status).
+    pub voice_hud: bool,
+    /// Direct P2P UDP NAT punch-through for low-latency voice (`p2p.rs`).
+    pub p2p_udp: bool,
+    /// Sync custom offline skins and capes between Phantom players on servers.
+    pub skin_sync: bool,
+    /// Death & custom waypoints on HUD (`waypoints`).
+    pub waypoints: bool,
     /// The PvP & HUD page's options (`pvp`).
     pub pvp: crate::pvp::Pvp,
 }
@@ -199,9 +209,9 @@ impl Default for Extras {
             pack_browser: false,
             pregen: false,
             fullbright: false,
-            dynamic_lights: false,
-            zoom: false,
-            zoom_key: "key.keyboard.z".into(),
+            dynamic_lights: true,
+            zoom: true,
+            zoom_key: "key.keyboard.c".into(),
             zoom_level: 4,
             zoom_smooth: true,
             zoom_sensitivity: true,
@@ -249,6 +259,11 @@ impl Default for Extras {
             horizon_marks: true,
             horizon_listed: true,
             three_d_skin_layers: false,
+            voice_chat: true,
+            voice_hud: true,
+            p2p_udp: true,
+            skin_sync: true,
+            waypoints: true,
             pvp: Default::default(),
         }
     }
@@ -367,6 +382,11 @@ impl Extras {
                 phantom_cosmetics::prefs::MARKS => e.horizon_marks = flag(e.horizon_marks),
                 phantom_cosmetics::prefs::LISTED => e.horizon_listed = flag(e.horizon_listed),
                 SKIN_LAYERS_KEY => e.three_d_skin_layers = flag(e.three_d_skin_layers),
+                "voiceChat" => e.voice_chat = flag(e.voice_chat),
+                "voiceHud" => e.voice_hud = flag(e.voice_hud),
+                "p2pUdp" => e.p2p_udp = flag(e.p2p_udp),
+                "skinSync" => e.skin_sync = flag(e.skin_sync),
+                "waypoints" => e.waypoints = flag(e.waypoints),
                 key => {
                     e.pvp.parse_line(key, value);
                 }
@@ -440,6 +460,14 @@ impl Extras {
             bool_text(self.three_d_skin_layers),
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
+        text.push_str(&format!(
+            "voiceChat:{}\nvoiceHud:{}\np2pUdp:{}\nskinSync:{}\nwaypoints:{}\n",
+            bool_text(self.voice_chat),
+            bool_text(self.voice_hud),
+            bool_text(self.p2p_udp),
+            bool_text(self.skin_sync),
+            bool_text(self.waypoints),
+        ));
         self.pvp.serialize(&mut text);
         text
     }
@@ -627,6 +655,20 @@ pub enum Item {
     CosmeticsSolo,
     HorizonMarks,
     HorizonMe,
+    /// Proximity voice chat (`V` to talk, `M` to mute).
+    VoiceChat,
+    /// HUD indicator for microphone & active speakers.
+    VoiceHud,
+    /// Direct P2P UDP acceleration for voice.
+    P2pUdp,
+    /// Sync custom skins and capes between Phantom players.
+    SkinSync,
+    /// Death & custom waypoints on HUD.
+    Waypoints,
+    /// Built-in minimap (with cave mode).
+    Minimap,
+    /// Built-in zoom (`C` key).
+    Zoom,
     /// On the PvP & HUD page (`pvp::rows`).
     Pvp(crate::pvp::Opt),
 }
@@ -648,9 +690,16 @@ pub fn rows() -> Vec<Result<Item, &'static str>> {
         Ok(ChatIndicator),
         Err("horizon.extras.header.world"),
         Ok(Pregen),
+        Ok(Waypoints),
+        Ok(Minimap),
+        Ok(Zoom),
         Err("horizon.extras.header.multiplayer"),
         Ok(AutoReconnect),
+        Ok(P2pUdp),
+        Ok(SkinSync),
         Err("horizon.extras.header.sound"),
+        Ok(VoiceChat),
+        Ok(VoiceHud),
         Ok(UiSoundReserve),
         Ok(MusicPage),
         Err("horizon.extras.header.menus"),
@@ -701,6 +750,13 @@ impl Item {
             Item::CosmeticsSolo => "horizon.extras.cosmetics_solo",
             Item::HorizonMarks => "horizon.extras.horizon_marks",
             Item::HorizonMe => "horizon.extras.horizon_me",
+            Item::VoiceChat => "horizon.extras.voice_chat",
+            Item::VoiceHud => "horizon.extras.voice_hud",
+            Item::P2pUdp => "horizon.extras.p2p_udp",
+            Item::SkinSync => "horizon.extras.skin_sync",
+            Item::Waypoints => "horizon.extras.waypoints",
+            Item::Minimap => "horizon.extras.minimap",
+            Item::Zoom => "horizon.extras.zoom",
             Item::Pvp(o) => o.caption_key(),
         }
     }
@@ -734,6 +790,13 @@ impl Item {
             Item::CosmeticsSolo => "horizon.extras.cosmetics_solo.tooltip",
             Item::HorizonMarks => "horizon.extras.horizon_marks.tooltip",
             Item::HorizonMe => "horizon.extras.horizon_me.tooltip",
+            Item::VoiceChat => "horizon.extras.voice_chat.tooltip",
+            Item::VoiceHud => "horizon.extras.voice_hud.tooltip",
+            Item::P2pUdp => "horizon.extras.p2p_udp.tooltip",
+            Item::SkinSync => "horizon.extras.skin_sync.tooltip",
+            Item::Waypoints => "horizon.extras.waypoints.tooltip",
+            Item::Minimap => "horizon.extras.minimap.tooltip",
+            Item::Zoom => "horizon.extras.zoom.tooltip",
             Item::Pvp(o) => o.description_key(),
         }
     }
@@ -776,6 +839,13 @@ impl Item {
             Item::CosmeticsSolo => "In single player",
             Item::HorizonMarks => "Horizon logos",
             Item::HorizonMe => "Show me as Horizon",
+            Item::VoiceChat => "Voice Chat (V / M)",
+            Item::VoiceHud => "Voice Chat HUD",
+            Item::P2pUdp => "Direct P2P UDP",
+            Item::SkinSync => "Sync Skins & Capes",
+            Item::Waypoints => "Waypoints & Death Marker",
+            Item::Minimap => "Minimap (Surface & Caves)",
+            Item::Zoom => "Zoom (Hold C)",
             Item::Pvp(o) => o.caption(),
         }
     }
@@ -788,11 +858,13 @@ impl Item {
             SortKey => Sort,
             ChatIndicator => ChatAnimation,
             Pvp(o) => return o.parent().map(Pvp),
+            VoiceHud => VoiceChat,
+            P2pUdp => VoiceChat,
             Fullbright | DynamicLights | OwnNameTag | HideBlockParticles | MouseTweaks | Sort
             | AutoReconnect | NoAi | AgentControl | ReproKeys | DiscordPresence | Splitscreen
             | ChatAnimation | WheelCyclesSettings | MusicPage | PackBrowser | CosmeticsMine
             | CosmeticsOthers | CosmeticsHideFx | CosmeticsSolo | HorizonMarks | HorizonMe
-            | Pregen => {
+            | Pregen | VoiceChat | SkinSync | Waypoints | Minimap | Zoom => {
                 return None;
             }
         })
@@ -871,6 +943,27 @@ impl Item {
             Item::HorizonMe => {
                 "Show me as a Horizon player: other Horizon players see the logo by your name. On, the service answers anyone who asks about you that you played Horizon in the last 3 hours; off, it never reports you."
             }
+            Item::VoiceChat => {
+                "Proximity voice chat over LAN and Playit.gg: hold V to talk, press M to mute/unmute."
+            }
+            Item::VoiceHud => {
+                "Shows microphone status and nearby speaking players in the corner of the screen."
+            }
+            Item::P2pUdp => {
+                "Uses STUN NAT punch-through for direct P2P UDP voice packets, falling back to TCP if blocked."
+            }
+            Item::SkinSync => {
+                "Shares your custom offline skin and cape with other Phantom players on the server."
+            }
+            Item::Waypoints => {
+                "Automatically saves a Death waypoint and lets you toggle a personal marker (press N)."
+            }
+            Item::Minimap => {
+                "Shows a live surface and underground cave minimap in the corner of the HUD."
+            }
+            Item::Zoom => {
+                "Hold C to zoom smoothly into the distance; scroll wheel adjusts magnification (2x-12x)."
+            }
             Item::Pvp(o) => o.description(),
             Item::WheelCyclesSettings => {
                 "The scroll wheel over a button in the settings changes its value, as in vanilla. Off, the wheel only scrolls the list."
@@ -902,7 +995,14 @@ impl Item {
             | Item::CosmeticsHideFx
             | Item::CosmeticsSolo
             | Item::HorizonMarks
-            | Item::HorizonMe => Some(Cost::Low),
+            | Item::HorizonMe
+            | Item::VoiceChat
+            | Item::VoiceHud
+            | Item::P2pUdp
+            | Item::SkinSync
+            | Item::Waypoints
+            | Item::Minimap
+            | Item::Zoom => Some(Cost::Low),
             _ => None,
         }
     }
@@ -933,6 +1033,13 @@ impl Item {
             Item::CosmeticsSolo => e.cosmetics_solo,
             Item::HorizonMarks => e.horizon_marks,
             Item::HorizonMe => e.horizon_listed,
+            Item::VoiceChat => e.voice_chat,
+            Item::VoiceHud => e.voice_hud,
+            Item::P2pUdp => e.p2p_udp,
+            Item::SkinSync => e.skin_sync,
+            Item::Waypoints => e.waypoints,
+            Item::Minimap => e.minimap,
+            Item::Zoom => e.zoom,
             Item::Pvp(o) => return o.switch(&e.pvp),
             _ => return None,
         })
@@ -998,6 +1105,13 @@ impl Item {
             Item::CosmeticsSolo => e.cosmetics_solo = !e.cosmetics_solo,
             Item::HorizonMarks => e.horizon_marks = !e.horizon_marks,
             Item::HorizonMe => e.horizon_listed = !e.horizon_listed,
+            Item::VoiceChat => e.voice_chat = !e.voice_chat,
+            Item::VoiceHud => e.voice_hud = !e.voice_hud,
+            Item::P2pUdp => e.p2p_udp = !e.p2p_udp,
+            Item::SkinSync => e.skin_sync = !e.skin_sync,
+            Item::Waypoints => e.waypoints = !e.waypoints,
+            Item::Minimap => e.minimap = !e.minimap,
+            Item::Zoom => e.zoom = !e.zoom,
             Item::Pvp(o) => o.cycle(&mut e.pvp, back),
             Item::SortKey => {}
         }
@@ -1096,8 +1210,9 @@ mod tests {
     #[test]
     fn everything_is_off_by_default_and_round_trips() {
         let d = Extras::default();
-        assert!(!d.fullbright && !d.dynamic_lights);
-        assert!(!d.zoom && !d.fps && !d.keystrokes && !d.minimap && !d.auto_reconnect);
+        assert!(!d.fullbright && d.dynamic_lights);
+        assert!(d.zoom && d.zoom_key == "key.keyboard.c");
+        assert!(!d.fps && !d.keystrokes && !d.minimap && !d.auto_reconnect);
         assert!(!d.mouse_tweaks && !d.sort && !d.own_name_tag && !d.ui_sound_reserve);
         assert!(!d.hide_block_particles && !d.pregen);
         assert!(!d.music_page && d.music_off.is_empty());
@@ -1107,6 +1222,8 @@ mod tests {
         let mut e = d.clone();
         Item::Fullbright.cycle(&mut e, false);
         assert_eq!(Item::Fullbright.switch(&e), Some(true));
+        Item::DynamicLights.cycle(&mut e, false);
+        assert_eq!(Item::DynamicLights.switch(&e), Some(false));
         Item::DynamicLights.cycle(&mut e, false);
         assert_eq!(Item::DynamicLights.switch(&e), Some(true));
         assert_eq!(Extras::parse(&e.serialize()), e);
@@ -1159,10 +1276,10 @@ mod tests {
     #[test]
     fn bad_lines_keep_defaults() {
         let e = Extras::parse("zoom:maybe\nzoomLevel:99\nfpsCorner:middle\nzoomKey:z\nnoise");
-        assert!(!e.zoom);
+        assert!(e.zoom);
         assert_eq!(e.zoom_level, 10);
         assert_eq!(e.fps_corner, Corner::TopLeft);
-        assert_eq!(e.zoom_key, "key.keyboard.z");
+        assert_eq!(e.zoom_key, "key.keyboard.c");
     }
 
     #[test]

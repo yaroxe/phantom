@@ -36,6 +36,15 @@ impl Game<'_> {
         &self,
         alpha: f64,
     ) -> impl Iterator<Item = (Source, Option<&str>)> {
+        self.dynamic_light_sources_near(None, alpha)
+    }
+
+    fn dynamic_light_sources_near(
+        &self,
+        camera: Option<DVec3>,
+        alpha: f64,
+    ) -> impl Iterator<Item = (Source, Option<&str>)> {
+        let cam_v = camera.map(|c| phantom_core::geometry::Vec3::new(c.x, c.y, c.z));
         let lum = self
             .settings
             .extras
@@ -65,7 +74,10 @@ impl Game<'_> {
             let mobs = self
                 .mobs
                 .iter()
-                .filter(|m| !m.removed)
+                .filter(move |m| {
+                    !m.removed
+                        && cam_v.is_none_or(|c| m.position.distance_squared(c) <= dynamic_light::REACH_SQ)
+                })
                 .filter_map(move |m| {
                     let (level, item) = brighter(
                         lum,
@@ -84,24 +96,30 @@ impl Game<'_> {
                         item,
                     ))
                 });
-            let dropped = self.dropped.iter().filter_map(move |dropped| {
-                let (level, item) = brighter(
-                    lum,
-                    [Some(&*dropped.stack.item), None],
-                    dropped.fire_ticks > 0,
-                );
-                if level == 0 {
-                    return None;
-                }
-                let at = dropped.previous.lerp(dropped.position, alpha);
-                Some((
-                    Source {
-                        at: DVec3::new(at.x, at.y + 0.25, at.z),
-                        level,
-                    },
-                    item,
-                ))
-            });
+            let dropped = self
+                .dropped
+                .iter()
+                .filter(move |d| {
+                    cam_v.is_none_or(|c| d.position.distance_squared(c) <= dynamic_light::REACH_SQ)
+                })
+                .filter_map(move |dropped| {
+                    let (level, item) = brighter(
+                        lum,
+                        [Some(&*dropped.stack.item), None],
+                        dropped.fire_ticks > 0,
+                    );
+                    if level == 0 {
+                        return None;
+                    }
+                    let at = dropped.previous.lerp(dropped.position, alpha);
+                    Some((
+                        Source {
+                            at: DVec3::new(at.x, at.y + 0.25, at.z),
+                            level,
+                        },
+                        item,
+                    ))
+                });
             player.into_iter().chain(mobs).chain(dropped)
         })
     }
@@ -110,7 +128,8 @@ impl Game<'_> {
         let _span = phantom_client::spans::guard("pr_light_gather");
         let mut out = std::mem::take(&mut self.dynamic_lights);
         dynamic_light::select_iter(
-            self.dynamic_light_sources(alpha).map(|(s, _)| s),
+            self.dynamic_light_sources_near(Some(camera), alpha)
+                .map(|(s, _)| s),
             camera,
             &mut out,
         );

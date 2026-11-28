@@ -43,6 +43,7 @@ pub enum Msg {
     UpdateExtracting,
     UpdateSuccess { tag: String },
     UpdateError(String),
+    SkinImport(Result<(String, PathBuf, bool), String>),
 }
 
 pub struct App {
@@ -81,6 +82,8 @@ pub struct App {
     pub skin_preview_dirty: bool,
     pub skin_card_cache: HashMap<String, egui::TextureHandle>,
     pub skin_tab_page: usize,
+    pub skin_import_input: String,
+    pub skin_importing: bool,
     pub update_state: crate::updater::UpdateState,
 }
 
@@ -133,6 +136,8 @@ impl App {
             skin_preview_dirty: true,
             skin_card_cache: HashMap::new(),
             skin_tab_page: 0,
+            skin_import_input: String::new(),
+            skin_importing: false,
             update_state: crate::updater::UpdateState::Idle,
         }
     }
@@ -327,6 +332,22 @@ impl App {
                 }
                 Msg::UpdateError(err) => {
                     self.update_state = crate::updater::UpdateState::Error(err);
+                }
+                Msg::SkinImport(res) => {
+                    self.skin_importing = false;
+                    match res {
+                        Ok((name, lib_path, is_slim)) => {
+                            self.cfg.skin_path = lib_path.to_string_lossy().to_string();
+                            self.cfg.skin_model = if is_slim { "slim".into() } else { "classic".into() };
+                            self.skin_preview_dirty = true;
+                            self.skin_card_cache.clear();
+                            self.cfg.save();
+                            self.status = Some((true, format!("Скин «{}» импортирован и применён!", name)));
+                        }
+                        Err(e) => {
+                            self.status = Some((false, format!("Ошибка импорта скина: {e}")));
+                        }
+                    }
                 }
             }
         }

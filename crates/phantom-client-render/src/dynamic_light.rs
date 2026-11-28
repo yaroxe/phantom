@@ -48,7 +48,9 @@ pub fn select_colored(
 /// What an entity on fire gives off, as a lit campfire or fire block does.
 pub const BURNING: u8 = 15;
 /// Sources farther than this from the camera light nothing it can see well.
-const REACH: f64 = 96.0;
+pub const REACH: f64 = 96.0;
+/// Squared reach for fast distance rejection before item-luminance lookups.
+pub const REACH_SQ: f64 = REACH * REACH;
 
 /// How brightly each item glows when held or dropped.
 #[derive(Debug, Default)]
@@ -67,8 +69,20 @@ impl Luminance {
                 map.insert(state.item.to_string(), state.emission);
             }
         }
-        // A bucket of lava glows as lava does.
-        map.insert("minecraft:lava_bucket".into(), 15);
+        // Handheld non-block items that emit light.
+        for (item, level) in [
+            ("minecraft:lava_bucket", 15),
+            ("minecraft:glow_berries", 14),
+            ("minecraft:nether_star", 12),
+            ("minecraft:blaze_rod", 10),
+            ("minecraft:fire_charge", 10),
+            ("minecraft:blaze_powder", 8),
+            ("minecraft:glow_ink_sac", 8),
+            ("minecraft:magma_cream", 8),
+            ("minecraft:spectral_arrow", 8),
+        ] {
+            map.insert(item.into(), level);
+        }
         Self(map)
     }
 

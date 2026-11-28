@@ -26,6 +26,10 @@ pub(super) struct ExtrasState {
     minimap_dim: Option<Dim>,
     /// Auto-reconnect's attempts at the current server.
     reconnect: Tracker,
+    /// Built-in zoom key (`Extras::zoom_key`, default `C`) held while playing.
+    zoom_held: bool,
+    /// Temporary zoom multiplier adjusted via scroll wheel while zooming.
+    zoom_wheel_level: Option<u8>,
 }
 /// CPU time the minimap's tiles may take per frame.
 const MINIMAP_BUDGET: Duration = Duration::from_micros(300);
@@ -56,6 +60,8 @@ impl Game<'_> {
         let playing = self.screen == Screen::Playing && self.title.is_none() && focused;
         if !playing {
             self.extras.mouse = [false; 2];
+            self.extras.zoom_held = false;
+            self.extras.zoom_wheel_level = None;
         }
         self.update_minimap();
         // For mods (`render.frame-stats`, `native_frame_rate`).
@@ -209,12 +215,71 @@ impl Game<'_> {
             rgba: self.extras.minimap.image.clone(),
         });
     }
-    /// A mod's zoom in effect (`native_zoom`): (factor, smooth, turning
-    /// scale); none is 1.
+    /// Handle built-in zoom key press/release while playing (`Extras::zoom_key`, default `C`).
+    pub(super) fn extras_zoom_key(&mut self, key: winit::keyboard::KeyCode, pressed: bool) {
+        if !self.settings.extras.zoom {
+            self.extras.zoom_held = false;
+            self.extras.zoom_wheel_level = None;
+            return;
+        }
+        let playing = self.screen == Screen::Playing
+            && self.title.is_none()
+            && self.sign_edit.is_none()
+            && self.book.is_none()
+            && !self.dialog_open();
+        if !pressed {
+            if phantom_client::keybinds::key_name(key)
+                .is_some_and(|n| n == self.settings.extras.zoom_key)
+            {
+                self.extras.zoom_held = false;
+                self.extras.zoom_wheel_level = None;
+            }
+            return;
+        }
+        if playing
+            && phantom_client::keybinds::key_name(key)
+                .is_some_and(|n| n == self.settings.extras.zoom_key)
+        {
+            self.extras.zoom_held = true;
+        }
+    }
+    /// Adjust zoom magnification with mouse wheel while holding zoom key.
+    pub(super) fn extras_zoom_wheel(&mut self, delta: f32) -> bool {
+        if !self.settings.extras.zoom || !self.extras.zoom_held || delta == 0.0 {
+            return false;
+        }
+        let cur = self
+            .extras
+            .zoom_wheel_level
+            .unwrap_or_else(|| self.settings.extras.zoom_level.clamp(2, 10));
+        let next = if delta > 0.0 {
+            cur.saturating_add(1).min(12)
+        } else {
+            cur.saturating_sub(1).max(2)
+        };
+        self.extras.zoom_wheel_level = Some(next);
+        true
+    }
+    /// A mod's zoom in effect (`native_zoom`), or Horizon's built-in zoom (`Extras::zoom`):
+    /// (factor, smooth, turning scale); none is 1.
     fn zoom_now(&self) -> (f32, bool, f64) {
-        self.native_zoom_now().map_or((1.0, true, 1.0), |z| {
-            (z.factor, z.smooth, f64::from(z.turn))
-        })
+        if let Some(z) = self.native_zoom_now() {
+            return (z.factor, z.smooth, f64::from(z.turn));
+        }
+        if self.settings.extras.zoom && self.extras.zoom_held {
+            let level = self
+                .extras
+                .zoom_wheel_level
+                .unwrap_or_else(|| self.settings.extras.zoom_level.clamp(2, 10));
+            let factor = f32::from(level);
+            let turn = if self.settings.extras.zoom_sensitivity {
+                1.0 / f64::from(factor)
+            } else {
+                1.0
+            };
+            return (factor, self.settings.extras.zoom_smooth, turn);
+        }
+        (1.0, true, 1.0)
     }
     /// The field-of-view modifier target, divided by a smooth zoom.
     pub(super) fn zoomed_fov_target(&self, vanilla: f32) -> f32 {
@@ -262,6 +327,77 @@ impl Game<'_> {
         }
         self.draw_pvp_hud(batch, &mut corners);
         self.native_hud(batch, &mut corners);
+        self.draw_phantom_hud(batch, &mut corners);
+    }
+
+    fn draw_phantom_hud(&self, batch: &mut HudBatch, corners: &mut Corners) {
+        let atlas = &self.gui.atlas;
+        // 1. Voice Chat HUD widget (BottomLeft)
+        if self.settings.extras.voice_chat
+            && self.settings.extras.voice_hud
+            && self.remote.is_some()
+        {
+            let mut owned: Vec<(String, u32)> = Vec::new();
+            let p2p_tag = if self.settings.extras.p2p_udp && self.p2p.has_direct_peers() {
+                " [P2P]"
+            } else {
+                ""
+            };
+            if self.voice_muted {
+                owned.push((format!("MIC OFF [M]{p2p_tag}"), 0xFF6B6B));
+            } else if self.voice_ptt {
+                owned.push((format!("MIC ON [V]{p2p_tag}"), 0x4ADE80));
+            } else {
+                owned.push((format!("MIC [V]{p2p_tag}"), 0xA1A1AA));
+            }
+            for id in self.voice.active_speaker_ids() {
+                owned.push((format!("> {}", self.speaker_name(id)), 0xFACC15));
+            }
+            let refs: Vec<(&str, u32)> = owned.iter().map(|(s, c)| (s.as_str(), *c)).collect();
+            extras_hud::draw_lines(batch, atlas, corners, Corner::BottomLeft, &refs);
+        }
+
+        // 2. Waypoints HUD widget (BottomLeft)
+        if self.settings.extras.waypoints
+            && let Some(p) = &self.player
+        {
+            let mut owned: Vec<(String, u32)> = Vec::new();
+            let format_wp = |label: &str, wp: ([f64; 3], Dim)| -> Option<String> {
+                if wp.1 != self.dim {
+                    return None;
+                }
+                let dx = wp.0[0] - p.position.x;
+                let dz = wp.0[2] - p.position.z;
+                let dist = (dx * dx + dz * dz).sqrt().round() as i32;
+                let target_yaw = (-dx).atan2(dz).to_degrees() as f32;
+                let rel = (target_yaw - p.yaw).rem_euclid(360.0);
+                let arrow = match ((rel + 22.5) / 45.0).floor() as i32 % 8 {
+                    0 => "^",
+                    1 => "/",
+                    2 => ">",
+                    3 => "\\",
+                    4 => "v",
+                    5 => "/",
+                    6 => "<",
+                    _ => "\\",
+                };
+                Some(format!("{label}: {dist}m [{arrow}]"))
+            };
+            if let Some(wp) = self.death_waypoint
+                && let Some(line) = format_wp("Death", wp)
+            {
+                owned.push((line, 0xF87171));
+            }
+            if let Some(wp) = self.custom_waypoint
+                && let Some(line) = format_wp("Метка", wp)
+            {
+                owned.push((line, 0x38BDF8));
+            }
+            if !owned.is_empty() {
+                let refs: Vec<(&str, u32)> = owned.iter().map(|(s, c)| (s.as_str(), *c)).collect();
+                extras_hud::draw_lines(batch, atlas, corners, Corner::BottomLeft, &refs);
+            }
+        }
     }
     /// The height the status effect icons take at the top right
     /// (`Hud.extractEffects`: beneficial at y 1, harmful at y 26).

@@ -713,7 +713,31 @@ pub fn process_cape(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 pub fn offline_cape() -> Option<&'static [u8]> {
     static CAPE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     CAPE.get_or_init(|| {
-        let path = std::env::var_os("HORIZON_OFFLINE_CAPE").filter(|p| !p.is_empty())?;
+        let env_path = std::env::var_os("PHANTOM_OFFLINE_CAPE")
+            .or_else(|| std::env::var_os("HORIZON_OFFLINE_CAPE"))
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from);
+        let cur_dir = std::env::current_dir().ok();
+        let game_dir_arg = std::env::args()
+            .position(|a| a == "--game-dir" || a == "--gameDir")
+            .and_then(|i| std::env::args().nth(i + 1))
+            .map(std::path::PathBuf::from);
+        let app_data = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+
+        let mut candidates = Vec::new();
+        if let Some(p) = env_path {
+            candidates.push(p);
+        }
+        if let Some(d) = cur_dir.as_ref() {
+            candidates.push(d.join("custom_cape.png"));
+        }
+        if let Some(gd) = game_dir_arg.as_ref() {
+            candidates.push(gd.join("custom_cape.png"));
+        }
+        if let Some(ad) = app_data.as_ref() {
+            candidates.push(ad.join("phantom").join("custom_cape.png"));
+        }
+        let path = candidates.into_iter().find(|p| p.is_file())?;
         let image = std::fs::read(&path)
             .map_err(|e| e.to_string())
             .and_then(|bytes| crate::hud::decode_bytes(&bytes).map_err(|e| e.to_string()))

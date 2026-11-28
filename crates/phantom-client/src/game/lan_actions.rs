@@ -2805,6 +2805,15 @@ impl Game<'_> {
             S::CustomPayload(p) if p.channel == phantom_client::lan::recipes::TRANSFER_CHANNEL => {
                 self.guest_recipe_transfer(host, conn, &p.data);
             }
+            S::CustomPayload(p) if p.channel == phantom_client::voice::CHANNEL => {
+                self.guest_voice(host, conn, &p.data);
+            }
+            S::CustomPayload(p) if p.channel == phantom_client::p2p::CHANNEL => {
+                self.guest_p2p(host, conn, &p.data);
+            }
+            S::CustomPayload(p) if p.channel == crate::game::skin_sync::CHANNEL => {
+                self.guest_skin_sync(host, conn, &p.data);
+            }
             S::ChatCommandSigned(p) => self.guest_signed_command(host, conn, p),
             S::ChangeDifficulty(p) if host.hub.guests[gi].permission >= 2 => {
                 if !self.level.difficulty_locked && (0..=3).contains(&p.difficulty) {

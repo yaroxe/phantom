@@ -3600,6 +3600,18 @@ impl Game<'_> {
             C::CustomPayload(p) if p.channel == phantom_client::lan::recipes::CONTENT_CHANNEL => {
                 self.remote_recipe_content(&p.data);
             }
+            // Proximity Voice Chat audio frame from another player.
+            C::CustomPayload(p) if p.channel == phantom_client::voice::CHANNEL => {
+                self.remote_voice(&p.data);
+            }
+            // Direct P2P UDP endpoint exchange for NAT punch-through.
+            C::CustomPayload(p) if p.channel == phantom_client::p2p::CHANNEL => {
+                self.remote_p2p(&p.data);
+            }
+            // Custom offline skin & cape sync between Phantom players.
+            C::CustomPayload(p) if p.channel == crate::game::skin_sync::CHANNEL => {
+                self.remote_skin_sync(&p.data);
+            }
             // PingDebugMonitor.onPongReceived.
             C::PongResponse(p) => {
                 let delay = self.debug_millis() - p.time;
@@ -4816,6 +4828,7 @@ impl Game<'_> {
                 let shown = self.remote.as_ref().is_none_or(|r| r.show_death_screen);
                 if p.health <= 0.0 && shown && self.screen != Screen::Dead && self.player.is_some()
                 {
+                    self.record_death_waypoint();
                     self.close_dialogs();
                     self.screen = Screen::Dead;
                     self.ui.death_time = 0;
@@ -4837,6 +4850,7 @@ impl Game<'_> {
                 // once when it is hidden.
                 if me && self.screen != Screen::Dead && self.player.is_some() {
                     if self.remote.as_ref().is_none_or(|r| r.show_death_screen) {
+                        self.record_death_waypoint();
                         self.close_dialogs();
                         self.screen = Screen::Dead;
                         self.ui.death_time = 0;
@@ -5900,6 +5914,36 @@ impl Game<'_> {
             }
             capes.insert(local, OFFLINE.into());
         }
+        // Synced skins & capes from other Phantom players on the server.
+        if self.settings.extras.skin_sync {
+            let synced: Vec<(u128, Vec<u8>, bool, Option<Vec<u8>>)> = self
+                .synced_skins
+                .iter()
+                .map(|(&u, (s, slim_flag, c))| (u, s.clone(), *slim_flag, c.clone()))
+                .collect();
+            for (uuid, rgba, is_slim, cape_rgba) in synced {
+                if !rgba.is_empty() {
+                    let key = format!("horizon/synced_skin_{uuid:032x}");
+                    if !self.skin_slots.contains(&key) || !self.gui.atlas.sprites.contains_key(&key) {
+                        self.store_skin(key.clone(), rgba);
+                    }
+                    resolved.retain(|(u, _)| *u != uuid);
+                    if is_slim {
+                        slim.insert(uuid);
+                    } else {
+                        slim.remove(&uuid);
+                    }
+                    resolved.push((uuid, key));
+                }
+                if let Some(c_rgba) = cape_rgba {
+                    let c_key = format!("capes/synced_{uuid:032x}");
+                    if !self.skin_slots.contains(&c_key) || !self.gui.atlas.sprites.contains_key(&c_key) {
+                        self.store_skin(c_key.clone(), c_rgba);
+                    }
+                    capes.insert(uuid, c_key);
+                }
+            }
+        }
         // PlayerInfo.getSkin: the downloaded skin and its model, else the
         // profile's default skin (DefaultPlayerSkin.get), slim or wide.
         let skin_of = |skins: &HashMap<u128, String>, uuid: u128| match skins.get(&uuid) {
@@ -6443,6 +6487,8 @@ impl Game<'_> {
         if let Some(r) = &self.remote {
             r.session.send_far_terrain();
         }
+        self.tick_voice();
+        self.tick_skin_sync();
         self.tick_chat_session();
         // Minecraft.tick sends this even when the player cannot tick yet,
         // including while waiting for chunks. Keep it outside early returns.

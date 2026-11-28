@@ -418,6 +418,46 @@ pub fn render(app: &mut App, ui: &mut egui::Ui, t: f32) {
 
                 ui.add_space(6.);
 
+                // Quick 1-click preset chips for effortless discovery
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(app::muted("Быстрый выбор:"));
+                    let presets: &[(&str, &str)] = match app.kind {
+                        Kind::ResourcePack => &[
+                            ("🔥 Популярные", ""),
+                            ("⚔ PvP / FPS", "pvp"),
+                            ("✨ 3D / Детали", "3d"),
+                            ("🎨 Bare Bones", "bare bones"),
+                            ("🌿 Vanilla+", "vanilla"),
+                        ],
+                        Kind::Shader => &[
+                            ("🔥 Популярные", ""),
+                            ("⚡ Для FPS", "fps"),
+                            ("☀ Реализм", "complementary"),
+                            ("🌊 BSL", "bsl"),
+                        ],
+                        Kind::Datapack => &[
+                            ("🔥 Популярные", ""),
+                            ("🏰 Данжи", "dungeon"),
+                            ("🌍 Биомы", "terralith"),
+                        ],
+                        Kind::Mod => &[
+                            ("🔥 Популярные", ""),
+                            ("⚡ Оптимизация", "sodium"),
+                            ("🗺 Миникарта", "minimap"),
+                            ("🔍 Зум", "zoom"),
+                        ],
+                    };
+                    for &(label, q) in presets {
+                        let selected = app.query.trim().eq_ignore_ascii_case(q);
+                        if ui.selectable_label(selected, label).clicked() {
+                            app.query = q.to_string();
+                            search = true;
+                        }
+                    }
+                });
+
+                ui.add_space(4.);
+
                 // Search Bar & Loader Filters
                 ui.horizontal(|ui| {
                     if !is_phantom && app.kind == Kind::Mod {
