@@ -775,6 +775,14 @@ impl Screen {
                         true,
                         46,
                     ),
+                    b(
+                        w - 112.0,
+                        6.0,
+                        104.0,
+                        &crate::lang::get_or("gui.friends.open", "Друзья (Код)"),
+                        true,
+                        47,
+                    ),
                 ]
             }
             Self::Edit { address, packs, .. } => vec![

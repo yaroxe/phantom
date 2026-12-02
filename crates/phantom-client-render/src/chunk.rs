@@ -510,6 +510,7 @@ impl Section {
             {
                 *container = PalettedContainer::new(container.strategy(), v);
             }
+            container.shrink_to_fit();
         }
         // Only the kind of light that varies is kept.
         if matches!(self.light, Light::Full(_)) {
@@ -761,6 +762,16 @@ impl Chunk {
     /// Heap bytes held by the sections (benchmark accounting).
     pub fn heap_bytes(&self) -> usize {
         self.sections.iter().map(|s| s.heap_bytes()).sum::<usize>()
+    }
+
+    /// Compact exclusive sections and drop excess Vec capacity to save RAM.
+    pub fn compact_ram(&mut self) {
+        for s in &mut self.sections {
+            if let Some(sec) = Arc::get_mut(s) {
+                sec.compact();
+            }
+        }
+        self.sections.shrink_to_fit();
     }
     /// Adds this column's heap bytes to `census` by what holds them. A
     /// section shared with another column (`share_uniform`, or a copy not yet

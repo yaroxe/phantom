@@ -49,51 +49,85 @@ impl Corners {
 /// atlas rect), the player arrow (the map item's decoration sprite) turned
 /// `arrow` degrees clockwise from up, and the rim's N toward `north` when the
 /// map turns.
-pub struct MinimapLook {
+#[derive(Clone, Copy)]
+pub struct MinimapMarker {
+    /// Pixel offset from the minimap centre (`u` right, `v` down).
+    pub u: f32,
+    pub v: f32,
+    pub color: u32,
+    pub size: f32,
+}
+
+pub struct MinimapLook<'a> {
     pub corner: Corner,
     pub size: f32,
     pub image: Rect,
     pub arrow: f32,
-    pub north: Option<(f32, f32)>,
+    pub round: bool,
+    pub coords: Option<[i32; 3]>,
+    pub markers: &'a [MinimapMarker],
 }
 pub fn draw_minimap(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
     corners: &mut Corners,
-    look: &MinimapLook,
+    look: &MinimapLook<'_>,
 ) {
     let MinimapLook {
         corner,
         size,
         image,
         arrow,
-        north,
+        round,
+        coords,
+        markers,
     } = *look;
-    let (x, y) = corners.place(corner, size, size);
+    let total_h = if coords.is_some() { size + 13.0 } else { size };
+    let (x, y) = corners.place(corner, size, total_h);
+    if !round {
+        batch.fill(atlas, x + 2.0, y + 2.0, size, size, rgba(0, 0, 0, 105));
+    }
     batch.rect_uv(x, y, size, size, image, u32::MAX);
     let (cx, cy) = (x + size / 2.0, y + size / 2.0);
+    for m in markers {
+        let hs = m.size * 0.5;
+        let mx = cx + m.u;
+        let my = cy + m.v;
+        batch.fill(
+            atlas,
+            mx - hs - 0.5,
+            my - hs - 0.5,
+            m.size + 1.0,
+            m.size + 1.0,
+            rgba(10, 10, 14, 220),
+        );
+        batch.fill(atlas, mx - hs, my - hs, m.size, m.size, m.color);
+    }
     if let Some(r) = atlas.sprites.get("map/decorations/player").copied() {
         // MapRenderer's decorations draw the sprite flipped: its arrow
         // points down the texture, so up on screen is half a turn.
         let (s, c) = (arrow + 180.0).to_radians().sin_cos();
         let p = |dx: f32, dy: f32| [cx + dx * c - dy * s, cy + dx * s + dy * c];
-        let h = 4.0;
+        let h = 4.2;
         batch.quad(
             [p(-h, h), p(h, h), p(h, -h), p(-h, -h)],
             [[r.u0, r.v0], [r.u1, r.v0], [r.u1, r.v1], [r.u0, r.v1]],
             u32::MAX,
         );
     }
-    if let Some((nx, ny)) = north {
-        let reach = size / 2.0 - 6.0;
-        let tw = HudBatch::text_width(atlas, "N");
-        let (tx, ty) = (cx + nx * reach - tw / 2.0, cy + ny * reach - 4.0);
+    if let Some([bx, by, bz]) = coords {
+        let label = format!("X:{bx} Y:{by} Z:{bz}");
+        let lw = HudBatch::text_width(atlas, &label);
+        let pill_w = (lw + 8.0).max(size);
+        let px = (x + (size - pill_w) / 2.0).round();
+        let py = (y + size + 2.0).round();
+        batch.fill(atlas, px, py, pill_w, 11.0, rgba(12, 13, 18, 175));
         batch.text(
             atlas,
-            "N",
-            tx.round(),
-            ty.round(),
-            rgba(255, 255, 255, 255),
+            &label,
+            (px + (pill_w - lw) / 2.0).round(),
+            py + 2.0,
+            rgba(235, 238, 245, 255),
             true,
         );
     }

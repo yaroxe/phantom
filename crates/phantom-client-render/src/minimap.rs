@@ -200,7 +200,7 @@ impl View {
             || self.blocks_per_pixel != other.blocks_per_pixel
     }
     /// The world's right and forward directions as the map's x and up.
-    fn axes(&self) -> ([f64; 2], [f64; 2]) {
+    pub fn axes(&self) -> ([f64; 2], [f64; 2]) {
         if !self.rotate {
             return ([1.0, 0.0], [0.0, -1.0]);
         }
@@ -253,12 +253,22 @@ fn brightness(color: u8, height: i16, north: Option<i16>, depth: u8, parity: i32
         1
     }
 }
-const UNKNOWN: [u8; 4] = [20, 20, 20, 200];
-const BORDER: [u8; 4] = [10, 10, 10, 230];
+const UNKNOWN: [u8; 4] = [18, 20, 26, 210];
+const BORDER: [u8; 4] = [12, 13, 18, 242];
+const BORDER_GOLD: [u8; 4] = [232, 184, 52, 235];
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct SavedTile {
+    color: Vec<u8>,
+    height: Vec<i16>,
+    depth: Vec<u8>,
+}
 
 #[derive(Default)]
 pub struct Minimap {
     tiles: FxHashMap<(i32, i32), Tile>,
+    /// Persistent explored tiles kept across chunk unloads & sessions for the fullscreen world map (`M`).
+    world_tiles: FxHashMap<(i32, i32), SavedTile>,
     palette: Option<Palette>,
     composed: Option<View>,
     /// Tiles changed since the image was composed.
@@ -316,6 +326,14 @@ impl Minimap {
                 }) {
                     self.changed = true;
                 }
+                self.world_tiles.insert(
+                    key,
+                    SavedTile {
+                        color: tile.color.to_vec(),
+                        height: tile.height.to_vec(),
+                        depth: tile.depth.to_vec(),
+                    },
+                );
                 self.tiles.insert(key, tile);
                 scanned += 1;
                 if started.elapsed() >= budget {
@@ -340,7 +358,7 @@ impl Minimap {
         let bpp = f64::from(view.blocks_per_pixel);
         let half = SIZE as f64 / 2.0;
         let mut cached: Option<((i32, i32), &Tile)> = None;
-        let mut column = |x: i32, z: i32| -> Option<(u8, i16, u8)> {
+        let mut column = |x: i32, z: i32| -> Option<(u8, i16, u8, Option<i16>)> {
             let key = (x >> 4, z >> 4);
             let tile = match cached {
                 Some((k, t)) if k == key => t,
@@ -350,38 +368,64 @@ impl Minimap {
                     t
                 }
             };
-            let i = ((z & 15) * 16 + (x & 15)) as usize;
-            Some((tile.color[i], tile.height[i], tile.depth[i]))
+            let lz = z & 15;
+            let i = (lz * 16 + (x & 15)) as usize;
+            let north_same = if lz > 0 && tile.color[i - 16] & !WALL != 0 {
+                Some(tile.height[i - 16])
+            } else {
+                None
+            };
+            Some((tile.color[i], tile.height[i], tile.depth[i], north_same))
         };
         for j in 0..SIZE {
             for i in 0..SIZE {
                 let (u, v) = (i as f64 + 0.5 - half, j as f64 + 0.5 - half);
                 let o = (j * SIZE + i) * 4;
-                let edge = if view.round {
+                let (edge, inner_rim, vignette) = if view.round {
                     let d = (u * u + v * v).sqrt();
                     if d > half {
                         self.image[o..o + 4].copy_from_slice(&[0; 4]);
                         continue;
                     }
-                    d > half - 1.5
+                    let vig = ((d / half).clamp(0.0, 1.0)).powi(3) * 0.16;
+                    (d > half - 1.5, d > half - 2.7, vig)
                 } else {
-                    i == 0 || j == 0 || i == SIZE - 1 || j == SIZE - 1
+                    let edge = i == 0 || j == 0 || i == SIZE - 1 || j == SIZE - 1;
+                    let rim = i == 1 || j == 1 || i == SIZE - 2 || j == SIZE - 2;
+                    let dx = (u.abs() / half).max(v.abs() / half);
+                    (edge, rim, dx.powi(4) * 0.14)
                 };
                 if edge {
                     self.image[o..o + 4].copy_from_slice(&BORDER);
                     continue;
                 }
+                if inner_rim {
+                    self.image[o..o + 4].copy_from_slice(&BORDER_GOLD);
+                    continue;
+                }
                 let wx = view.x + bpp * (u * r[0] - v * f[0]);
                 let wz = view.z + bpp * (u * r[1] - v * f[1]);
                 let (x, z) = (wx.floor() as i32, wz.floor() as i32);
-                let rgba = match column(x, z) {
-                    Some((color, height, depth)) if color & !WALL != 0 => {
-                        let north = column(x, z - 1).filter(|c| c.0 & !WALL != 0).map(|c| c.1);
+                let mut rgba = match column(x, z) {
+                    Some((color, height, depth, north_same)) if color & !WALL != 0 => {
+                        let north = if (z & 15) != 0 {
+                            north_same
+                        } else {
+                            column(x, z - 1).filter(|c| c.0 & !WALL != 0).map(|c| c.1)
+                        };
                         let b = brightness(color, height, north, depth, x + z);
                         packed_rgba(color & !WALL, b)
                     }
                     _ => UNKNOWN,
                 };
+                // Subtle chunk-boundary grid & edge vignette for depth.
+                let chunk_line = (x & 15) == 15 || (z & 15) == 15;
+                let shade = 1.0 - vignette - if chunk_line { 0.05 } else { 0.0 };
+                if shade < 0.999 {
+                    rgba[0] = (f64::from(rgba[0]) * shade) as u8;
+                    rgba[1] = (f64::from(rgba[1]) * shade) as u8;
+                    rgba[2] = (f64::from(rgba[2]) * shade) as u8;
+                }
                 self.image[o..o + 4].copy_from_slice(&rgba);
             }
         }
@@ -389,6 +433,191 @@ impl Minimap {
     }
     pub fn tile_count(&self) -> usize {
         self.tiles.len()
+    }
+
+    pub fn world_tile_count(&self) -> usize {
+        self.world_tiles.len()
+    }
+
+    /// Render explored tiles around `(center_x, center_z)` at `blocks_per_pixel` into a `side x side` RGBA buffer.
+    pub fn compose_world_map(
+        &self,
+        center_x: f64,
+        center_z: f64,
+        blocks_per_pixel: f32,
+        side: usize,
+        fast: bool,
+        out: &mut Vec<u8>,
+    ) {
+        out.resize(side * side * 4, 0);
+        let bpp = f64::from(blocks_per_pixel.clamp(0.05, 64.0));
+        let half = side as f64 / 2.0;
+        let mut cached: Option<((i32, i32), &SavedTile)> = None;
+        let mut column = |x: i32, z: i32| -> Option<(u8, i16, u8, Option<i16>)> {
+            let key = (x >> 4, z >> 4);
+            let tile = match cached {
+                Some((k, t)) if k == key => t,
+                _ => {
+                    let t = self.world_tiles.get(&key)?;
+                    cached = Some((key, t));
+                    t
+                }
+            };
+            let lz = z & 15;
+            let i = (lz * 16 + (x & 15)) as usize;
+            let north_same = if lz > 0 && tile.color[i - 16] & !WALL != 0 {
+                Some(tile.height[i - 16])
+            } else {
+                None
+            };
+            Some((tile.color[i], tile.height[i], tile.depth[i], north_same))
+        };
+        let mut sample_rgba = |x: i32, z: i32| -> [u8; 4] {
+            match column(x, z) {
+                Some((color, height, depth, north_same)) if color & !WALL != 0 => {
+                    let id = color & !WALL;
+                    if id == WATER {
+                        let t = (f32::from(depth.min(14)) / 14.0).clamp(0.0, 1.0);
+                        let r = (78.0 - 46.0 * t) as u8;
+                        let g = (165.0 - 95.0 * t) as u8;
+                        let b = (242.0 - 65.0 * t) as u8;
+                        return [r, g, b, 255];
+                    }
+                    if id == LAVA {
+                        let t = (f32::from(depth.min(10)) / 10.0).clamp(0.0, 1.0);
+                        let r = (185.0 + 70.0 * t) as u8;
+                        let g = (48.0 + 142.0 * t) as u8;
+                        let b = (14.0 + 38.0 * t) as u8;
+                        return [r, g, b, 255];
+                    }
+                    let idx = usize::from(id);
+                    if idx == 0 || idx >= MAP_COLORS.len() {
+                        return UNKNOWN;
+                    }
+                    let north = if (z & 15) != 0 {
+                        north_same
+                    } else {
+                        column(x, z - 1).filter(|c| c.0 & !WALL != 0).map(|c| c.1)
+                    };
+                    let west = column(x - 1, z).filter(|c| c.0 & !WALL != 0).map(|c| c.1);
+                    let dn = i32::from(height - north.unwrap_or(height));
+                    let dw = i32::from(height - west.unwrap_or(height));
+                    let shade = if color & WALL != 0 {
+                        145u32
+                    } else {
+                        (218 + dn * 12 + dw * 8).clamp(155, 255) as u32
+                    };
+                    let col = MAP_COLORS[idx];
+                    [
+                        ((col >> 16 & 255) * shade / 255) as u8,
+                        ((col >> 8 & 255) * shade / 255) as u8,
+                        ((col & 255) * shade / 255) as u8,
+                        255,
+                    ]
+                }
+                _ => UNKNOWN,
+            }
+        };
+        let blend4 = |c00: [u8; 4], c10: [u8; 4], c01: [u8; 4], c11: [u8; 4], fx: f64, fz: f64| -> [u8; 4] {
+            let w00 = (1.0 - fx) * (1.0 - fz);
+            let w10 = fx * (1.0 - fz);
+            let w01 = (1.0 - fx) * fz;
+            let w11 = fx * fz;
+            [
+                (f64::from(c00[0]) * w00 + f64::from(c10[0]) * w10 + f64::from(c01[0]) * w01 + f64::from(c11[0]) * w11) as u8,
+                (f64::from(c00[1]) * w00 + f64::from(c10[1]) * w10 + f64::from(c01[1]) * w01 + f64::from(c11[1]) * w11) as u8,
+                (f64::from(c00[2]) * w00 + f64::from(c10[2]) * w10 + f64::from(c01[2]) * w01 + f64::from(c11[2]) * w11) as u8,
+                (f64::from(c00[3]) * w00 + f64::from(c10[3]) * w10 + f64::from(c01[3]) * w01 + f64::from(c11[3]) * w11) as u8,
+            ]
+        };
+        let supersample = bpp >= 1.5;
+        for j in 0..side {
+            for i in 0..side {
+                let o = (j * side + i) * 4;
+                if i <= 1 || j <= 1 || i >= side - 2 || j >= side - 2 {
+                    out[o..o + 4].copy_from_slice(&BORDER_GOLD);
+                    continue;
+                }
+                let u = i as f64 + 0.5 - half;
+                let v = j as f64 + 0.5 - half;
+                let wx = center_x + bpp * u;
+                let wz = center_z + bpp * v;
+                let mut rgba = if fast {
+                    sample_rgba(wx.floor() as i32, wz.floor() as i32)
+                } else if supersample {
+                    // 3x3 area box filter eliminates pixel shimmer & jagged lines when zoomed out
+                    let mut sum = [0u32; 4];
+                    for oy in [-0.33, 0.0, 0.33] {
+                        for ox in [-0.33, 0.0, 0.33] {
+                            let s = sample_rgba((wx + ox * bpp).floor() as i32, (wz + oy * bpp).floor() as i32);
+                            sum[0] += u32::from(s[0]);
+                            sum[1] += u32::from(s[1]);
+                            sum[2] += u32::from(s[2]);
+                            sum[3] += u32::from(s[3]);
+                        }
+                    }
+                    [(sum[0] / 9) as u8, (sum[1] / 9) as u8, (sum[2] / 9) as u8, (sum[3] / 9) as u8]
+                } else {
+                    // Bilinear terrain blending eliminates blocky square pixels when zoomed in
+                    let sx = wx - 0.5;
+                    let sz = wz - 0.5;
+                    let x0 = sx.floor() as i32;
+                    let z0 = sz.floor() as i32;
+                    let fx = sx - f64::from(x0);
+                    let fz = sz - f64::from(z0);
+                    blend4(
+                        sample_rgba(x0, z0),
+                        sample_rgba(x0 + 1, z0),
+                        sample_rgba(x0, z0 + 1),
+                        sample_rgba(x0 + 1, z0 + 1),
+                        fx,
+                        fz,
+                    )
+                };
+                // Subtle vignette at map edges
+                let dx = (u.abs() / half).max(v.abs() / half);
+                let vig = 1.0 - dx.powi(4) * 0.10;
+                if vig < 0.999 {
+                    rgba[0] = (f64::from(rgba[0]) * vig) as u8;
+                    rgba[1] = (f64::from(rgba[1]) * vig) as u8;
+                    rgba[2] = (f64::from(rgba[2]) * vig) as u8;
+                }
+                out[o..o + 4].copy_from_slice(&rgba);
+            }
+        }
+    }
+
+    pub fn save_world_map(&self, path: &std::path::Path) {
+        if self.world_tiles.is_empty() {
+            return;
+        }
+        let entries: Vec<((i32, i32), &SavedTile)> =
+            self.world_tiles.iter().map(|(k, v)| (*k, v)).collect();
+        let Ok(json) = serde_json::to_vec(&entries) else {
+            return;
+        };
+        let compressed = lz4_flex::compress_prepend_size(&json);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, compressed);
+    }
+
+    pub fn load_world_map(&mut self, path: &std::path::Path) {
+        let Ok(data) = std::fs::read(path) else {
+            return;
+        };
+        let Ok(json) = lz4_flex::decompress_size_prepended(&data) else {
+            return;
+        };
+        let Ok(entries) = serde_json::from_slice::<Vec<((i32, i32), SavedTile)>>(&json) else {
+            return;
+        };
+        for (k, v) in entries {
+            if v.color.len() == 256 && v.height.len() == 256 && v.depth.len() == 256 {
+                self.world_tiles.entry(k).or_insert(v);
+            }
+        }
     }
 }
 /// Chunk offsets at Chebyshev distance `ring`.

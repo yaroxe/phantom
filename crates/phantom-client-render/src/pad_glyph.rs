@@ -174,7 +174,7 @@ pub fn images() -> impl Iterator<Item = (String, u32, u32, Vec<u8>)> {
         .map(|art| (art.sprite, art.png))
         .chain([(pad_cursor::SPRITE, pad_cursor::PNG)])
         .map(|(name, png)| {
-            let (w, h, pixels) = decode(png).expect("Horizon's controller art is PNG");
+            let (w, h, pixels) = decode(png).expect("Phantom's controller art is PNG");
             (name.to_owned(), w, h, pixels)
         })
 }

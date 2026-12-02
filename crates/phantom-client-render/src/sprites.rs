@@ -10,6 +10,35 @@ pub struct SpriteAnimation {
     clip: Arc<AnimationClip>,
     materials: [Option<Arc<Vec<Vec<u8>>>>; 2],
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct RawSpriteAnimation {
+    pub layer: u32,
+    pub frames: Vec<Vec<u8>>,
+    pub clip: AnimationClip,
+    pub materials: [Option<Vec<Vec<u8>>>; 2],
+}
+impl SpriteAnimation {
+    pub(crate) fn to_raw(&self) -> RawSpriteAnimation {
+        RawSpriteAnimation {
+            layer: self.layer,
+            frames: (*self.frames).clone(),
+            clip: (*self.clip).clone(),
+            materials: [
+                self.materials[0].as_ref().map(|m| (**m).clone()),
+                self.materials[1].as_ref().map(|m| (**m).clone()),
+            ],
+        }
+    }
+    pub(crate) fn from_raw(raw: RawSpriteAnimation) -> Self {
+        let [m0, m1] = raw.materials;
+        Self {
+            layer: raw.layer,
+            frames: Arc::new(raw.frames),
+            clip: Arc::new(raw.clip),
+            materials: [m0.map(Arc::new), m1.map(Arc::new)],
+        }
+    }
+}
 /// What an animated sprite shows: `frame`, mixed `millis` thousandths of the
 /// way towards `next` (0 for a single frame).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,7 +292,8 @@ impl Sprites {
             self.pixels = Vec::new();
             self.animations = Vec::new();
             self.pbr = Vec::new();
-            self.size = size;
+            self.pixels.shrink_to_fit();
+        self.size = size;
             return;
         }
         let mut resized = Vec::with_capacity(self.native.len());
@@ -277,6 +307,7 @@ impl Sprites {
         for animation in &mut self.animations {
             animation.frames = resized[animation.layer as usize].clone();
         }
+        self.pixels.shrink_to_fit();
         self.size = size;
         self.normals.clear();
         self.specular.clear();

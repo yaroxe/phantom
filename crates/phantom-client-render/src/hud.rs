@@ -19,7 +19,7 @@ mod pack_text;
 /// pack that replaced it (vanilla's GUI code draws in those units: `blit`
 /// divides by the texture size it is given, sprites by their `gui.scaling`
 /// size). Textures the default resources lack keep their own size.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub u0: f32,
     pub v0: f32,
@@ -40,7 +40,7 @@ impl Rect {
 /// `TextureMetadataSection`'s `blur` and `clamp`: how vanilla samples a
 /// standalone texture (`ReloadableTexture.setSampler`: linear rather than
 /// nearest filtering, clamp-to-edge rather than repeat addressing).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TextureFlags {
     pub blur: bool,
     pub clamp: bool,
@@ -126,6 +126,9 @@ pub fn map_slot_sprite(slot: usize) -> Option<&'static str> {
 }
 /// The atlas slot the minimap extra draws into.
 pub const MINIMAP_SPRITE: &str = "horizon/minimap";
+/// The atlas slot the fullscreen world map (`M`) draws into (512x512).
+pub const WORLD_MAP_SPRITE: &str = "horizon/world-map";
+pub const WORLD_MAP_SIZE: u32 = 512;
 /// A mod's own image (`native_mod_image`), drawn with `native_sprite`; big
 /// enough for a world map's 1024 blocks at a block a pixel.
 pub const MOD_IMAGE_SPRITE: &str = "horizon/modimage";
@@ -862,6 +865,13 @@ impl HudAtlas {
             crate::minimap::SIZE as u32,
             vec![0; crate::minimap::SIZE * crate::minimap::SIZE * 4],
         ));
+        // Fullscreen world map (`M` key) image slot.
+        images.push((
+            WORLD_MAP_SPRITE.into(),
+            WORLD_MAP_SIZE,
+            WORLD_MAP_SIZE,
+            vec![0; (WORLD_MAP_SIZE * WORLD_MAP_SIZE * 4) as usize],
+        ));
         // A mod's own image (native `mod_image`), only when a mod is loaded.
         if mod_image {
             images.push((
@@ -1191,6 +1201,11 @@ impl HudAtlas {
             let s = p.to_string_lossy();
             !s.contains("title/background") && !s.contains("presets")
         });
+        let cache_key = Self::hud_atlas_cache_key(root, defaults, full, mod_image, &files);
+        if let Some(cached) = Self::load_hud_atlas_cache(cache_key, root) {
+            log::info!("Phantom: loaded HudAtlas from binary cache ({:016x})", cache_key);
+            return Ok(cached);
+        }
         // OptiFine random entity variants, under the names their scan gives them (those
         // outside `textures/` are `<ns>:optifine/random/...`).
         let random_textures = if folders.contains(&"entity") {
@@ -1524,9 +1539,27 @@ impl HudAtlas {
             (glyph_region, height - glyph_region),
             white,
         );
+        let galactic_widths = galactic_widths(&sprites, &pixels, width, height);
+        if named.is_empty() {
+            Self::save_hud_atlas_cache(
+                cache_key,
+                width,
+                height,
+                glyph_region,
+                &galactic_widths,
+                &sprites,
+                &translucent,
+                &flags,
+                &sprite_animations,
+                white,
+                &pixels,
+                &glint,
+                &glint_armor,
+            );
+        }
         Ok(Self {
             revision: Self::next_revision(),
-            galactic_widths: galactic_widths(&sprites, &pixels, width, height),
+            galactic_widths,
             pixels,
             packed: None,
             width,
@@ -1547,6 +1580,225 @@ impl HudAtlas {
             font,
             white,
         })
+    }
+
+    fn hud_atlas_cache_dir() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        std::env::current_dir()
+            .ok()
+            .map(|d| d.join(".horizon-cache"))
+    }
+
+    fn hud_atlas_cache_key(
+        root: &Path,
+        defaults: &Path,
+        full: bool,
+        mod_image: bool,
+        files: &[PathBuf],
+    ) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        let mut mix = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x100000001b3);
+            }
+        };
+        mix(b"PHUD_V2");
+        mix(root.to_string_lossy().as_bytes());
+        mix(defaults.to_string_lossy().as_bytes());
+        mix(&[u8::from(full), u8::from(mod_image)]);
+        mix(&(files.len() as u64).to_le_bytes());
+        for dir in [root, defaults] {
+            for name in ["manifest.json", "assets.tar"] {
+                if let Ok(meta) = std::fs::metadata(dir.join(name)) {
+                    mix(&meta.len().to_le_bytes());
+                    if let Ok(mt) = meta.modified()
+                        && let Ok(dur) = mt.duration_since(std::time::UNIX_EPOCH)
+                    {
+                        mix(&dur.as_secs().to_le_bytes());
+                    }
+                }
+            }
+        }
+        for p in files {
+            mix(p.to_string_lossy().as_bytes());
+        }
+        h
+    }
+
+    fn load_hud_atlas_cache(key: u64, root: &Path) -> Option<Self> {
+        let path = Self::hud_atlas_cache_dir()?.join(format!("hud_atlas_v1_{key:016x}.bin"));
+        let data = std::fs::read(&path).ok()?;
+        if data.len() < 16 || &data[..8] != b"PHUD0001" {
+            return None;
+        }
+        #[derive(serde::Deserialize)]
+        struct Meta {
+            width: u32,
+            height: u32,
+            glyph_region: u32,
+            galactic_widths: Vec<u16>,
+            sprites: HashMap<String, Rect>,
+            translucent: HashSet<String>,
+            flags: HashMap<String, TextureFlags>,
+            sprite_animations: Vec<(Rect, crate::sprites::RawSpriteAnimation)>,
+            white: Rect,
+            glint_w: u32,
+            glint_h: u32,
+            glint_armor_w: u32,
+            glint_armor_h: u32,
+        }
+        let mut pos = 8usize;
+        let read_slice = |pos: &mut usize| -> Option<&[u8]> {
+            if *pos + 8 > data.len() {
+                return None;
+            }
+            let len = u64::from_le_bytes(data[*pos..*pos + 8].try_into().ok()?) as usize;
+            *pos += 8;
+            if *pos + len > data.len() {
+                return None;
+            }
+            let s = &data[*pos..*pos + len];
+            *pos += len;
+            Some(s)
+        };
+        let meta_bytes = read_slice(&mut pos)?;
+        let meta: Meta = serde_json::from_slice(meta_bytes).ok()?;
+        if meta.galactic_widths.len() != 128 {
+            return None;
+        }
+        let pixels = lz4_flex::decompress_size_prepended(read_slice(&mut pos)?).ok()?;
+        let expected_pixels = (meta.width as usize)
+            .checked_mul(meta.height as usize)?
+            .checked_mul(4)?;
+        if pixels.len() != expected_pixels {
+            return None;
+        }
+        let glint_bytes = read_slice(&mut pos)?.to_vec();
+        let glint_armor_bytes = read_slice(&mut pos)?.to_vec();
+        let mut galactic_widths = [0u16; 128];
+        galactic_widths.copy_from_slice(&meta.galactic_widths);
+        let font = crate::font::Font::load(
+            root,
+            &meta.sprites,
+            &pixels,
+            (meta.width, meta.height),
+            (meta.glyph_region, meta.height - meta.glyph_region),
+            meta.white,
+        );
+        Some(Self {
+            revision: Self::next_revision(),
+            galactic_widths,
+            pixels,
+            packed: None,
+            width: meta.width,
+            height: meta.height,
+            sprites: meta.sprites,
+            object_skins: HashMap::new(),
+            object_skins_revision: Self::next_revision(),
+            translucent: meta.translucent,
+            flags: meta.flags,
+            sprite_animations: meta
+                .sprite_animations
+                .into_iter()
+                .map(|(r, a)| (r, crate::sprites::SpriteAnimation::from_raw(a)))
+                .collect(),
+            glint: (glint_bytes, meta.glint_w, meta.glint_h),
+            glint_armor: (glint_armor_bytes, meta.glint_armor_w, meta.glint_armor_h),
+            text_shader: None,
+            lines_shader: None,
+            random_textures: Default::default(),
+            emissive: Arc::default(),
+            blinks: Default::default(),
+            font,
+            white: meta.white,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn save_hud_atlas_cache(
+        key: u64,
+        width: u32,
+        height: u32,
+        glyph_region: u32,
+        galactic_widths: &[u16; 128],
+        sprites: &HashMap<String, Rect>,
+        translucent: &HashSet<String>,
+        flags: &HashMap<String, TextureFlags>,
+        sprite_animations: &[(Rect, crate::sprites::SpriteAnimation)],
+        white: Rect,
+        pixels: &[u8],
+        glint: &(Vec<u8>, u32, u32),
+        glint_armor: &(Vec<u8>, u32, u32),
+    ) {
+        let Some(dir) = Self::hud_atlas_cache_dir() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        #[derive(serde::Serialize)]
+        struct Meta<'a> {
+            width: u32,
+            height: u32,
+            glyph_region: u32,
+            galactic_widths: &'a [u16],
+            sprites: &'a HashMap<String, Rect>,
+            translucent: &'a HashSet<String>,
+            flags: &'a HashMap<String, TextureFlags>,
+            sprite_animations: Vec<(Rect, crate::sprites::RawSpriteAnimation)>,
+            white: Rect,
+            glint_w: u32,
+            glint_h: u32,
+            glint_armor_w: u32,
+            glint_armor_h: u32,
+        }
+        let meta = Meta {
+            width,
+            height,
+            glyph_region,
+            galactic_widths,
+            sprites,
+            translucent,
+            flags,
+            sprite_animations: sprite_animations
+                .iter()
+                .map(|(r, a)| (*r, a.to_raw()))
+                .collect(),
+            white,
+            glint_w: glint.1,
+            glint_h: glint.2,
+            glint_armor_w: glint_armor.1,
+            glint_armor_h: glint_armor.2,
+        };
+        let Ok(meta_bytes) = serde_json::to_vec(&meta) else {
+            return;
+        };
+        let compressed_pixels = lz4_flex::compress_prepend_size(pixels);
+        let total = 8
+            + 8
+            + meta_bytes.len()
+            + 8
+            + compressed_pixels.len()
+            + 8
+            + glint.0.len()
+            + 8
+            + glint_armor.0.len();
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(b"PHUD0001");
+        let push_slice = |out: &mut Vec<u8>, s: &[u8]| {
+            out.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            out.extend_from_slice(s);
+        };
+        push_slice(&mut out, &meta_bytes);
+        push_slice(&mut out, &compressed_pixels);
+        push_slice(&mut out, &glint.0);
+        push_slice(&mut out, &glint_armor.0);
+        let tmp = dir.join(format!("hud_atlas_v1_{key:016x}.tmp"));
+        let dst = dir.join(format!("hud_atlas_v1_{key:016x}.bin"));
+        if std::fs::write(&tmp, &out).is_ok() {
+            let _ = std::fs::rename(&tmp, &dst);
+        }
     }
     /// `misc/<name>.png` on its own, or a transparent texel if the resource
     /// pack lacks it.
@@ -2466,7 +2718,7 @@ impl HudRenderer {
         glint_sampler: &wgpu::Sampler,
     ) -> Result<Self> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon HUD"),
+            label: Some("Phantom HUD"),
             source: wgpu::ShaderSource::Wgsl(include_str!("hud.wgsl").into()),
         });
 

@@ -37,7 +37,7 @@ pub fn inputs() -> phantom_shaders::GbuffersInputs {
          layout(location = 2) in uint hz_v_overlay;\nlayout(location = 3) in vec4 hz_v_color;\n\
          layout(location = 4) in uvec4 hz_v_light;\nlayout(location = 5) in vec4 hz_v_normal;\n\
          layout(set = 1, binding = 0) readonly buffer HzEntityVertices { uint hz_entity_vertices[]; };\n\
-         vec4 hz_tangent; vec2 hz_mid;\n"
+         vec4 hz_tangent; vec2 hz_mid; bool hz_cull_back = false;\n"
         .to_owned();
     // `at_velocity`: the vertex's offset from last frame in view space, this frame's view
     // position less last frame's. Last frame's vertices stay at binding 2, relative to last
@@ -64,13 +64,15 @@ pub fn inputs() -> phantom_shaders::GbuffersInputs {
     let body = format!(
         "    hz_vi = uint(gl_VertexIndex);\n    \
          uint hz_q = (uint(gl_VertexIndex) & ~3u) * {words}u;\n    \
-         vec3 hz_e1 = {p1} - {p0};\n    \
-         vec3 hz_e2 = {p2} - {p0};\n    \
+         vec3 hz_p0 = {p0};\n    \
+         vec3 hz_e1 = {p1} - hz_p0;\n    \
+         vec3 hz_e2 = {p2} - hz_p0;\n    \
          vec2 hz_t0 = {t0};\n    \
          vec2 hz_d1 = {t1} - hz_t0;\n    \
          vec2 hz_d2 = {t2} - hz_t0;\n    \
          hz_mid = (hz_t0 + {t2}) * 0.5;\n    \
          vec3 hz_n = cross(hz_e1, hz_e2);\n    \
+         hz_cull_back = ((hz_v_normal.w > 0.0 && hz_v_normal.w < 0.5) || (hz_v_normal.w < 0.0 && hz_v_normal.w > -0.996)) && dot(hz_n, hz_p0) > 0.0;\n    \
          hz_Normal = dot(hz_v_normal.xyz, hz_v_normal.xyz) > 0.01 ? normalize(hz_v_normal.xyz)\n        \
              : dot(hz_n, hz_n) > 1e-12 ? normalize(hz_n) : vec3(0.0, 1.0, 0.0);\n    \
          hz_tangent = vec4(1.0, 0.0, 0.0, 1.0);\n    \
@@ -115,7 +117,7 @@ pub fn inputs() -> phantom_shaders::GbuffersInputs {
             .iter()
             .map(|&(n, v)| (n.to_owned(), v.to_owned()))
             .collect(),
-        after: String::new(),
+        after: "    if (hz_cull_back) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n".to_owned(),
         // Cutout, as vanilla's entity types mostly are (OQ-23): the loader's test at 0.1.
         alpha_test: Some(phantom_shaders::AlphaTest {
             op: ">",
@@ -142,8 +144,10 @@ pub fn geometry_inputs() -> phantom_shaders::GeometryInputs {
          hz_v_light = uvec4(hz_pl & 255u, (hz_pl >> 8u) & 255u, (hz_pl >> 16u) & 255u, hz_pl >> 24u);\n        \
          hz_v_normal = unpackSnorm4x8(hz_entity_vertices[hz_pw + 8u]);\n"
     );
+    let mut inputs = inputs();
+    inputs.after.clear();
     phantom_shaders::GeometryInputs {
-        inputs: inputs(),
+        inputs,
         pull,
         // Quad `c / 6`, corner 0, 1, 2, 0, 2, 3 of it.
         index:

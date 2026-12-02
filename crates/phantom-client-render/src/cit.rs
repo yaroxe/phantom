@@ -31,7 +31,7 @@ pub fn load_rules(root: &Path) -> Vec<Rule> {
             let props = read_properties(&root.join(&path))?;
             let rule = Rule::parse(&path, &props, |p| root.join(p).is_file());
             if rule.is_none() {
-                log::warn!("custom item textures: {path} is not a rule Horizon can read");
+                log::warn!("custom item textures: {path} is not a rule Phantom can read");
             }
             rule
         })

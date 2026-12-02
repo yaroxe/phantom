@@ -77,6 +77,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui, t: f32) {
         Kind::ResourcePack => "Управление ресурспаками и каталог Modrinth",
         Kind::Datapack => "Управление датапаками и каталог Modrinth",
         Kind::Mod => "Управление модами и каталог Modrinth",
+        Kind::Modpack => "Автоматическая установка модпаков (.mrpack)",
     };
     app::heading(ui, t, "МОДЫ И ШЕЙДЕРЫ", sub);
 
@@ -370,6 +371,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui, t: f32) {
                             (Kind::ResourcePack, "Ресурспаки"),
                             (Kind::Datapack, "Датапаки"),
                             (Kind::Mod, "Моды (.jar)"),
+                            (Kind::Modpack, "Модпаки (.mrpack)"),
                         ]
                     };
 
@@ -445,6 +447,12 @@ pub fn render(app: &mut App, ui: &mut egui::Ui, t: f32) {
                             ("⚡ Оптимизация", "sodium"),
                             ("🗺 Миникарта", "minimap"),
                             ("🔍 Зум", "zoom"),
+                        ],
+                        Kind::Modpack => &[
+                            ("🔥 Популярные", ""),
+                            ("⚡ Fabulously Optimized", "fabulously"),
+                            ("🚀 Simply Optimized", "simply optimized"),
+                            ("🌿 Vanilla+", "vanilla"),
                         ],
                     };
                     for &(label, q) in presets {

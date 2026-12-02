@@ -563,6 +563,9 @@ fn percentiles(values: &[f32]) -> serde_json::Value {
 
 impl FrameStats {
     const LIMIT: usize = 1 << 20;
+    pub fn last_ms(&self) -> f32 {
+        self.millis.last().copied().unwrap_or(0.0)
+    }
     pub fn record(&mut self, millis: f32) {
         if self.millis.len() < Self::LIMIT {
             self.millis.push(millis);

@@ -175,7 +175,7 @@ pub fn particles(p: &Painter, rect: Rect, t: f32) {
         };
         let (sx, sy, sp, ph) = (h(1), h(2), 0.015 + h(3) * 0.05, h(4));
         let y = 1. - ((t * sp + sy) % 1.);
-        let x = sx + 0.02 * (t * 0.6 + ph * 6.28).sin();
+        let x = sx + 0.02 * (t * 0.6 + ph * std::f32::consts::TAU).sin();
         let a = (y * (1. - y) * 4.).clamp(0., 1.) * 0.8;
         let pos = pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
         let sz = 1.5 + h(5) * 2.;

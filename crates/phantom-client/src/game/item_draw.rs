@@ -596,8 +596,13 @@ impl Game<'_> {
         // Entity.shouldRenderAtSqrDistance for the item's 0.25 box: 16 blocks
         // times the view scale (32 at render distance 16), from its current
         // position. A pickup particle is not an entity and keeps 64 blocks.
-        let range =
+        let mut range =
             super::entity_culling::default_range(glam::DVec3::splat(0.25), self.view_scale());
+        if self.settings.extras.weak_pc_mode {
+            range = range.min(16.0);
+        } else if self.settings.extras.low_spec_budget {
+            range = range.min(24.0);
+        }
         let skinning = self.skinning();
         let lights = diffuse_lights(self.dim == Dim::Nether);
         for (item, at, partial, entity) in live.chain(taken) {

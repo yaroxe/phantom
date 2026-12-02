@@ -80,6 +80,19 @@ pub fn render_3d_player(
     img_h: u32,
     posed: bool,
 ) -> egui::ColorImage {
+    render_3d_player_with_cape(skin_raw, None, is_slim, yaw_deg, pitch_deg, img_w, img_h, posed)
+}
+
+pub fn render_3d_player_with_cape(
+    skin_raw: &RgbaImage,
+    cape_raw: Option<&RgbaImage>,
+    is_slim: bool,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    img_w: u32,
+    img_h: u32,
+    posed: bool,
+) -> egui::ColorImage {
     let skin = convert_64x32_to_64x64(skin_raw);
     let (sw, sh) = skin.dimensions();
     let k = (sw / 64).max(1);
@@ -118,6 +131,7 @@ pub fn render_3d_player(
         pts: [(f32, f32, f32); 4],
         uv: (u32, u32, u32, u32),
         norm: (f32, f32, f32),
+        is_cape: bool,
     }
 
     let transform_pt = |pt: (f32, f32, f32), pivot: (f32, f32, f32), rx: f32, ry: f32, rz: f32| -> (f32, f32, f32) {
@@ -197,7 +211,7 @@ pub fn render_3d_player(
             let p2 = transform_pt(pts[2], pivot, rx, ry, rz);
             let p3 = transform_pt(pts[3], pivot, rx, ry, rz);
             let n = transform_norm(norm, rx, ry, rz);
-            quads.push(Quad { pts: [p0, p1, p2, p3], uv, norm: n });
+            quads.push(Quad { pts: [p0, p1, p2, p3], uv, norm: n, is_cape: false });
         }
     };
 
@@ -258,6 +272,33 @@ pub fn render_3d_player(
     make_box(0.0, 6.0, -2.0, 4.0, 18.0, 2.0, 16, 48, 4, 12, 4, 0.0, l_leg_pivot, l_leg_rx, 0.0, 0.0, &mut quads);
     make_box(0.0, 6.0, -2.0, 4.0, 18.0, 2.0, 0, 48, 4, 12, 4, 0.25, l_leg_pivot, l_leg_rx, 0.0, 0.0, &mut quads);
 
+    // Optional Cape (10x16x1, rotated 180 deg around Y so outer face (1,1,10,16) points -Z, tilted slightly back)
+    if cape_raw.is_some() {
+        let start = quads.len();
+        make_box(
+            -5.0,
+            -6.0,
+            -3.0,
+            5.0,
+            10.0,
+            -2.0,
+            0,
+            0,
+            10,
+            16,
+            1,
+            0.0,
+            (0.0, -6.0, -2.5),
+            (10.0_f32).to_radians(),
+            std::f32::consts::PI,
+            0.0,
+            &mut quads,
+        );
+        for q in &mut quads[start..] {
+            q.is_cape = true;
+        }
+    }
+
     for quad in quads {
         let (nx, ny, nz) = quad.norm;
         let nx1 = nx * cy + nz * sy;
@@ -291,11 +332,22 @@ pub fn render_3d_player(
         let p2 = proj(quad.pts[2].0, quad.pts[2].1, quad.pts[2].2);
         let p3 = proj(quad.pts[3].0, quad.pts[3].1, quad.pts[3].2);
 
+        let (tex_img, tex_w, tex_h, tex_k) = if quad.is_cape {
+            if let Some(cape) = cape_raw {
+                let (cw, ch) = cape.dimensions();
+                (cape, cw, ch, (cw / 64).max(1))
+            } else {
+                (&skin, sw, sh, k)
+            }
+        } else {
+            (&skin, sw, sh, k)
+        };
+
         let (ux, uy, uw, uh) = quad.uv;
-        let u_0 = (ux * k) as f32;
-        let u_1 = ((ux + uw) * k).saturating_sub(1) as f32;
-        let v_0 = (uy * k) as f32;
-        let v_1 = ((uy + uh) * k).saturating_sub(1) as f32;
+        let u_0 = (ux * tex_k) as f32;
+        let u_1 = ((ux + uw) * tex_k).saturating_sub(1) as f32;
+        let v_0 = (uy * tex_k) as f32;
+        let v_1 = ((uy + uh) * tex_k).saturating_sub(1) as f32;
 
         let mut raster_tri = |p0: (f32, f32, f32), p1: (f32, f32, f32), p2: (f32, f32, f32),
                               uv0: (f32, f32), uv1: (f32, f32), uv2: (f32, f32)| {
@@ -327,8 +379,8 @@ pub fn render_3d_player(
                         if pz > zbuf_ss[idx] {
                             let tu = (w0 * uv0.0 + w1 * uv1.0 + w2 * uv2.0).round() as u32;
                             let tv = (w0 * uv0.1 + w1 * uv1.1 + w2 * uv2.1).round() as u32;
-                            if tu < sw && tv < sh {
-                                let p = skin.get_pixel(tu, tv);
+                            if tu < tex_w && tv < tex_h {
+                                let p = tex_img.get_pixel(tu, tv);
                                 if p[3] > 10 {
                                     let r = ((p[0] as f32 * light).min(255.0)) as u8;
                                     let g = ((p[1] as f32 * light).min(255.0)) as u8;
@@ -635,11 +687,32 @@ pub fn render(app: &mut App, ui: &mut Ui, _t: f32) {
 
     // Refresh 3D preview texture if dirty or not loaded
     if app.skin_preview_dirty || app.skin_3d_tex.is_none() {
-        let skin_img = load_current_skin(&app.cfg.skin_path);
+        let skin_img = match &app.cached_skin_raw {
+            Some((path, img)) if path == &app.cfg.skin_path => img.clone(),
+            _ => {
+                let img = load_current_skin(&app.cfg.skin_path);
+                app.cached_skin_raw = Some((app.cfg.skin_path.clone(), img.clone()));
+                img
+            }
+        };
+        let cape_img = if let Some(cached) = &app.cached_cape_raw {
+            cached.clone()
+        } else {
+            let loaded = [
+                PathBuf::from(app.cfg.game_dir()).join("custom_cape.png"),
+                PathBuf::from(&app.cfg.phantom_dir).join("custom_cape.png"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+            .and_then(|p| image::open(p).ok().map(|i| i.to_rgba8()));
+            app.cached_cape_raw = Some(loaded.clone());
+            loaded
+        };
         let is_slim = app.cfg.skin_model == "slim";
 
-        let preview_3d = render_3d_player(
+        let preview_3d = render_3d_player_with_cape(
             &skin_img,
+            cape_img.as_ref(),
             is_slim,
             app.skin_preview_yaw,
             app.skin_preview_pitch,
@@ -904,6 +977,64 @@ pub fn render(app: &mut App, ui: &mut Ui, _t: f32) {
                             });
                         }
                     }
+
+                    ui.add_space(6.0);
+
+                    // 4c. Cape (Плащ) upload / clear
+                    let game_dir_cape = PathBuf::from(app.cfg.game_dir());
+                    let phantom_dir_cape = PathBuf::from(&app.cfg.phantom_dir);
+                    let has_cape = game_dir_cape.join("custom_cape.png").is_file()
+                        || phantom_dir_cape.join("custom_cape.png").is_file();
+                    ui.horizontal(|ui| {
+                        let cape_w = if has_cape { (ui.available_width() - 34.0).max(100.0) } else { ui.available_width() };
+                        let cape_btn = egui::Button::new(
+                            RichText::new(if has_cape { "🧥  СМЕНИТЬ ПЛАЩ (.PNG)" } else { "🧥  ЗАГРУЗИТЬ ПЛАЩ (.PNG)" })
+                                .size(11.0)
+                                .color(theme::TEXT)
+                                .strong(),
+                        )
+                        .fill(theme::SIDE)
+                        .stroke(Stroke::new(1.0, if has_cape { theme::YELLOW } else { theme::BORDER }))
+                        .rounding(Rounding::same(4.0));
+                        if ui
+                            .add_sized([cape_w, 26.0], cape_btn)
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            if let Some(picked) = rfd::FileDialog::new()
+                                .add_filter("Minecraft Cape (*.png)", &["png"])
+                                .set_title("Выберите файл плаща (.png)")
+                                .pick_file()
+                            {
+                                let _ = fs::create_dir_all(&game_dir_cape);
+                                let _ = fs::create_dir_all(&phantom_dir_cape);
+                                let _ = fs::copy(&picked, game_dir_cape.join("custom_cape.png"));
+                                let _ = fs::copy(&picked, phantom_dir_cape.join("custom_cape.png"));
+                                app.cached_cape_raw = None;
+                                app.skin_preview_dirty = true;
+                                app.status = Some((true, "Плащ загружен! Синхронизируется в игре.".into()));
+                            }
+                        }
+                        if has_cape {
+                            let rm_btn = egui::Button::new(
+                                RichText::new("✕").size(11.0).color(Color32::from_rgb(240, 100, 100)),
+                            )
+                            .fill(theme::SIDE)
+                            .stroke(Stroke::new(1.0, theme::BORDER))
+                            .rounding(Rounding::same(4.0));
+                            if ui
+                                .add_sized([28.0, 26.0], rm_btn)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                let _ = fs::remove_file(game_dir_cape.join("custom_cape.png"));
+                                let _ = fs::remove_file(phantom_dir_cape.join("custom_cape.png"));
+                                app.cached_cape_raw = None;
+                                app.skin_preview_dirty = true;
+                                app.status = Some((true, "Плащ снят".into()));
+                            }
+                        }
+                    });
 
                     ui.add_space(6.0);
 

@@ -42,14 +42,14 @@ impl Game<'_> {
                 self.voice_ptt = pressed;
                 self.voice.set_talking(pressed && !self.voice_muted);
             }
-            KeyCode::KeyM if pressed => {
+            KeyCode::KeyK if pressed => {
                 self.voice_muted = !self.voice_muted;
                 if self.voice_muted {
                     self.voice_ptt = false;
                     self.voice.set_talking(false);
                 }
                 let msg = if self.voice_muted {
-                    "Голосовой чат: микрофон выключен [M]"
+                    "Голосовой чат: микрофон выключен [K]"
                 } else {
                     "Голосовой чат: микрофон включён (удерживайте [V] для разговора)"
                 };
@@ -251,13 +251,8 @@ impl Game<'_> {
 
     /// Resolve a speaker's display name for the Voice Chat HUD.
     pub(super) fn speaker_name(&self, speaker_id: i32) -> String {
-        if let Some(r) = self.remote.as_ref() {
-            if let Some(uuid) = r.level_players.get(&speaker_id) {
-                if let Some(name) = r.players.get(uuid) {
-                    return name.clone();
-                }
-            }
-        }
-        format!("Player #{speaker_id}")
+        self.remote_player_name(speaker_id as u32)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Player #{speaker_id}"))
     }
 }

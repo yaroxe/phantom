@@ -7459,7 +7459,14 @@ impl Game<'_> {
             let d = glam::DVec3::new(mob.position.x, mob.position.y, mob.position.z) - camera;
             let dist_sq = d.length_squared();
 
-            // Distance culling for standard entities (> 64 blocks; skip players and bosses)
+            // Distance culling for standard entities (> 32 weak_pc, > 48 mob_lod, else 64; skip players and bosses)
+            let mob_cull_dist = if self.settings.extras.weak_pc_mode {
+                32.0
+            } else if self.settings.extras.mob_lod {
+                48.0
+            } else {
+                64.0
+            };
             if !is_player
                 && !matches!(
                     mob.species(),
@@ -7470,7 +7477,8 @@ impl Game<'_> {
                         | Species::ElderGuardian
                 )
                 && &*mob.kind.id != "minecraft:ender_dragon"
-                && dist_sq > 64.0 * 64.0
+                && self.mob_outline(mob).is_none()
+                && dist_sq > mob_cull_dist * mob_cull_dist
             {
                 continue;
             }

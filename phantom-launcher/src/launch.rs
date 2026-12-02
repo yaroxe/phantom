@@ -57,12 +57,16 @@ pub fn installed_versions(game_dir: &Path) -> Vec<String> {
 }
 
 pub fn play(cfg: &Config) -> Result<String, String> {
+    play_server(cfg, None)
+}
+
+pub fn play_server(cfg: &Config, server: Option<&str>) -> Result<String, String> {
     if !valid_nick(&cfg.nickname) {
         return Err("Ник: 3–16 символов, латиница, цифры и _".into());
     }
     let id = cfg.selected.as_str();
     if id.is_empty() || id == "phantom" {
-        phantom(cfg)
+        phantom(cfg, server)
     } else if let Some(v) = id.strip_prefix("java:") {
         vanilla(cfg, v)
     } else if let Some(j) = id.strip_prefix("jar:") {
@@ -262,7 +266,7 @@ pub fn unpack_resources_if_needed(on_progress: impl Fn(usize, usize, &str)) -> R
     Ok(())
 }
 
-fn phantom(cfg: &Config) -> Result<String, String> {
+fn phantom(cfg: &Config, server: Option<&str>) -> Result<String, String> {
     let _ = unpack_resources_if_needed(|_, _, _| {});
     let client = find_client(cfg).ok_or(
         "phantom-client не найден. Укажите путь в Настройках или соберите: cargo build --release",
@@ -281,6 +285,9 @@ fn phantom(cfg: &Config) -> Result<String, String> {
         .arg(&cfg.nickname)
         .arg("--game-dir")
         .arg(cfg.game_dir());
+    if let Some(addr) = server {
+        cmd.arg("--server").arg(addr);
+    }
 
     let candidate_skins = [
         PathBuf::from(&cfg.skin_path),
@@ -313,6 +320,15 @@ fn phantom(cfg: &Config) -> Result<String, String> {
 
         let target_skin = PathBuf::from(&cfg.phantom_dir).join("skin.png");
         let _ = std::fs::copy(skin_file, &target_skin);
+    }
+
+    let candidate_capes = [
+        PathBuf::from(cfg.game_dir()).join("custom_cape.png"),
+        PathBuf::from(&cfg.phantom_dir).join("custom_cape.png"),
+    ];
+    if let Some(cape_file) = candidate_capes.iter().find(|p| p.is_file()) {
+        cmd.env("PHANTOM_OFFLINE_CAPE", cape_file);
+        cmd.env("HORIZON_OFFLINE_CAPE", cape_file);
     }
 
     cmd.spawn()

@@ -16,6 +16,7 @@ pub enum Kind {
     ResourcePack,
     Datapack,
     Mod,
+    Modpack,
 }
 
 impl Kind {
@@ -25,6 +26,7 @@ impl Kind {
             Kind::ResourcePack => "resourcepack",
             Kind::Datapack => "datapack",
             Kind::Mod => "mod",
+            Kind::Modpack => "modpack",
         }
     }
     pub fn folder(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Kind {
             Kind::ResourcePack => "resourcepacks",
             Kind::Datapack => "datapacks",
             Kind::Mod => "mods",
+            Kind::Modpack => "modpacks",
         }
     }
     pub fn label(self) -> &'static str {
@@ -41,6 +44,7 @@ impl Kind {
             Kind::ResourcePack => "Ресурспаки",
             Kind::Datapack => "Датапаки",
             Kind::Mod => "Моды",
+            Kind::Modpack => "Модпаки (.mrpack)",
         }
     }
 }
@@ -99,10 +103,10 @@ pub fn search(
 ) -> Result<Vec<Hit>, String> {
     let (loader, ver) = (clean(loader), clean(game_version));
     let mut facets = vec![format!("[\"project_type:{}\"]", kind.facet())];
-    if kind == Kind::Mod && !loader.is_empty() {
+    if (kind == Kind::Mod || kind == Kind::Modpack) && !loader.is_empty() {
         facets.push(format!("[\"categories:{loader}\"]"));
     }
-    if kind == Kind::Mod && !ver.is_empty() {
+    if (kind == Kind::Mod || kind == Kind::Modpack) && !ver.is_empty() {
         facets.push(format!("[\"versions:{ver}\"]"));
     }
     let facets = format!("[{}]", facets.join(","));
@@ -275,4 +279,119 @@ pub fn remove_installed_by_file(dir: &Path, file_path: &Path) {
     let mut map = load_installed_map(dir);
     map.retain(|_, v| v.filename != filename && v.filename != clean);
     save_installed_map(dir, &map);
+}
+
+#[derive(Deserialize)]
+struct MrpackIndex {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    files: Vec<MrpackFile>,
+}
+
+#[derive(Deserialize)]
+struct MrpackFile {
+    path: String,
+    #[serde(default)]
+    downloads: Vec<String>,
+    #[serde(default)]
+    env: Option<MrpackEnv>,
+}
+
+#[derive(Deserialize)]
+struct MrpackEnv {
+    #[serde(default)]
+    client: String,
+}
+
+/// Downloads and installs a Modrinth `.mrpack` modpack into `game_dir`:
+/// downloads all client files from `modrinth.index.json` and extracts `overrides/` & `client-overrides/`.
+pub fn install_mrpack<F: Fn(usize, usize, &str)>(
+    project_id: &str,
+    loader: &str,
+    game_version: &str,
+    game_dir: &Path,
+    on_progress: F,
+) -> Result<String, String> {
+    let packs_dir = game_dir.join("modpacks");
+    let mrpack_name = download(project_id, Kind::Modpack, loader, game_version, &packs_dir)?;
+    let mrpack_path = packs_dir.join(&mrpack_name);
+
+    let file = fs::File::open(&mrpack_path).map_err(|e| format!("Открытие .mrpack: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Чтение .mrpack: {e}"))?;
+
+    let index: MrpackIndex = {
+        let mut idx_file = archive
+            .by_name("modrinth.index.json")
+            .map_err(|_| "В архиве отсутствует modrinth.index.json".to_string())?;
+        let mut s = String::new();
+        idx_file
+            .read_to_string(&mut s)
+            .map_err(|e| format!("Чтение индекса: {e}"))?;
+        serde_json::from_str(&s).map_err(|e| format!("Парсинг индекса: {e}"))?
+    };
+
+    let client_files: Vec<&MrpackFile> = index
+        .files
+        .iter()
+        .filter(|f| f.env.as_ref().is_none_or(|e| e.client != "unsupported"))
+        .collect();
+    let total = client_files.len();
+    let http = agent();
+
+    for (i, mf) in client_files.iter().enumerate() {
+        let rel = mf.path.replace('\\', "/");
+        if rel.contains("..") || rel.starts_with('/') {
+            continue;
+        }
+        on_progress(i + 1, total, &rel);
+        let dest = game_dir.join(&rel);
+        if dest.is_file() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let Some(url) = mf.downloads.first() else {
+            continue;
+        };
+        if let Ok(resp) = http.get(url).call() {
+            if resp.status() == 200 {
+                let mut reader = resp.into_reader();
+                if let Ok(mut out) = fs::File::create(&dest) {
+                    let _ = std::io::copy(&mut reader, &mut out);
+                }
+            }
+        }
+    }
+
+    // Extract overrides/ and client-overrides/
+    for idx in 0..archive.len() {
+        let Ok(mut entry) = archive.by_index(idx) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().replace('\\', "/");
+        let rel = name
+            .strip_prefix("client-overrides/")
+            .or_else(|| name.strip_prefix("overrides/"));
+        let Some(rel) = rel else {
+            continue;
+        };
+        if rel.is_empty() || rel.contains("..") || rel.starts_with('/') {
+            continue;
+        }
+        let dest = game_dir.join(rel);
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(mut out) = fs::File::create(&dest) {
+            let _ = std::io::copy(&mut entry, &mut out);
+        }
+    }
+
+    let label = if index.name.is_empty() { mrpack_name } else { index.name };
+    Ok(format!("Модпак «{label}» ({total} файлов)"))
 }

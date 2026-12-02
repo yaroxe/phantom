@@ -244,6 +244,13 @@ impl PalettedContainer {
     pub fn strategy(&self) -> Strategy {
         self.strategy
     }
+
+    pub fn shrink_to_fit(&mut self) {
+        if let Palette::List(list) = &mut self.palette {
+            list.shrink_to_fit();
+        }
+        self.words.shrink_to_fit();
+    }
     /// Bits per stored index (`BitStorage.getBits`).
     pub fn bits(&self) -> u8 {
         self.bits

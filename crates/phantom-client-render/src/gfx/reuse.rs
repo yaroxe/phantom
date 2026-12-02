@@ -62,13 +62,26 @@ impl<T: Clone> Kept<T> {
 }
 
 /// The shader modules, layouts and pipelines of the device's renderers.
-#[derive(Default)]
 pub struct Reuse {
     generation: std::sync::atomic::AtomicU32,
     shaders: Kept<wgpu::ShaderModule>,
     bind_group_layouts: Kept<wgpu::BindGroupLayout>,
     pipeline_layouts: Kept<wgpu::PipelineLayout>,
     render: Kept<wgpu::RenderPipeline>,
+    cache_enabled: std::sync::atomic::AtomicBool,
+}
+
+impl Default for Reuse {
+    fn default() -> Self {
+        Self {
+            generation: Default::default(),
+            shaders: Default::default(),
+            bind_group_layouts: Default::default(),
+            pipeline_layouts: Default::default(),
+            render: Default::default(),
+            cache_enabled: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
 }
 
 impl Reuse {
@@ -146,6 +159,13 @@ impl On<'_> {
         &self,
         descriptor: &wgpu::RenderPipelineDescriptor<'_>,
     ) -> wgpu::RenderPipeline {
+        if !self
+            .reuse
+            .cache_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return self.device.create_render_pipeline(descriptor);
+        }
         let key = format!("{descriptor:?}");
         self.reuse.render.get(key, self.generation, || {
             self.device.create_render_pipeline(descriptor)

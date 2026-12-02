@@ -626,8 +626,8 @@ impl Hud {
 impl Default for Hud {
     fn default() -> Self {
         Self {
-            armour: false,
-            armour_corner: Corner::BottomRight,
+            armour: true,
+            armour_corner: Corner::BottomLeft,
             armour_percent: false,
             effects: false,
             effects_corner: Corner::TopRight,

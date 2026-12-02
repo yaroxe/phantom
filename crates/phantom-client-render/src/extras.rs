@@ -200,6 +200,38 @@ pub struct Extras {
     pub skin_sync: bool,
     /// Death & custom waypoints on HUD (`waypoints`).
     pub waypoints: bool,
+    /// Skip distant (>48 blocks) 3D skin layers & block entity animations (`entity_lod`).
+    pub entity_lod: bool,
+    /// Parallel mipmap & fast texture upload optimization (`fast_textures`).
+    pub fast_textures: bool,
+    /// In-game quick overlay menu (`O` key).
+    pub quick_menu: bool,
+    /// Disk wgpu pipeline cache for faster startup & shader reloads (`pipeline_cache`).
+    pub pipeline_cache: bool,
+    /// Batch/deduplicate dirty section remeshing per frame (`dirty_batching`).
+    pub dirty_batching: bool,
+    /// Adaptive chunk/mesh upload budget based on frame time (`dynamic_frame_budget`).
+    pub dynamic_frame_budget: bool,
+    /// Throttle distant (>48 blocks) mob skinning/animations (`mob_lod`).
+    pub mob_lod: bool,
+    /// Free CPU-side mipmap buffers after GPU upload (`drop_cpu_mips`).
+    pub drop_cpu_mips: bool,
+    /// Show mob dots on the minimap (`minimap_mobs`).
+    pub minimap_mobs: bool,
+    /// Show player dots on the minimap (`minimap_players`).
+    pub minimap_players: bool,
+    /// Always show item durability in tooltips (`item_durability`).
+    pub item_durability: bool,
+    /// Prioritize chunk streaming in front of camera while flying/moving (`frustum_streaming`).
+    pub frustum_streaming: bool,
+    /// Weak-PC 2015 mode: aggressive mob/item/particle limits for old CPUs/GPUs (`weak_pc_mode`).
+    pub weak_pc_mode: bool,
+    /// Cap particle & distant item bursts to prevent lag spikes (`low_spec_budget`).
+    pub low_spec_budget: bool,
+    /// Faster world entry & parallel startup asset prep (`fast_boot`).
+    pub fast_boot: bool,
+    /// Dynamic resolution scaling when FPS drops on weak GPUs (`dynamic_resolution`).
+    pub dynamic_resolution: bool,
     /// The PvP & HUD page's options (`pvp`).
     pub pvp: crate::pvp::Pvp,
 }
@@ -259,11 +291,27 @@ impl Default for Extras {
             horizon_marks: true,
             horizon_listed: true,
             three_d_skin_layers: false,
-            voice_chat: true,
-            voice_hud: true,
+            voice_chat: false,
+            voice_hud: false,
             p2p_udp: true,
             skin_sync: true,
-            waypoints: true,
+            waypoints: false,
+            entity_lod: true,
+            fast_textures: true,
+            quick_menu: false,
+            pipeline_cache: true,
+            dirty_batching: true,
+            dynamic_frame_budget: true,
+            mob_lod: true,
+            drop_cpu_mips: true,
+            minimap_mobs: false,
+            minimap_players: false,
+            item_durability: false,
+            frustum_streaming: true,
+            weak_pc_mode: false,
+            low_spec_budget: true,
+            fast_boot: true,
+            dynamic_resolution: true,
             pvp: Default::default(),
         }
     }
@@ -387,6 +435,22 @@ impl Extras {
                 "p2pUdp" => e.p2p_udp = flag(e.p2p_udp),
                 "skinSync" => e.skin_sync = flag(e.skin_sync),
                 "waypoints" => e.waypoints = flag(e.waypoints),
+                "entityLod" => e.entity_lod = flag(e.entity_lod),
+                "fastTextures" => e.fast_textures = flag(e.fast_textures),
+                "quickMenu" => e.quick_menu = flag(e.quick_menu),
+                "pipelineCache" => e.pipeline_cache = flag(e.pipeline_cache),
+                "dirtyBatching" => e.dirty_batching = flag(e.dirty_batching),
+                "dynamicFrameBudget" => e.dynamic_frame_budget = flag(e.dynamic_frame_budget),
+                "mobLod" => e.mob_lod = flag(e.mob_lod),
+                "dropCpuMips" => e.drop_cpu_mips = flag(e.drop_cpu_mips),
+                "minimapMobs" => e.minimap_mobs = flag(e.minimap_mobs),
+                "minimapPlayers" => e.minimap_players = flag(e.minimap_players),
+                "itemDurability" => e.item_durability = flag(e.item_durability),
+                "frustumStreaming" => e.frustum_streaming = flag(e.frustum_streaming),
+                "weakPcMode" => e.weak_pc_mode = flag(e.weak_pc_mode),
+                "lowSpecBudget" => e.low_spec_budget = flag(e.low_spec_budget),
+                "fastBoot" => e.fast_boot = flag(e.fast_boot),
+                "dynamicResolution" => e.dynamic_resolution = flag(e.dynamic_resolution),
                 key => {
                     e.pvp.parse_line(key, value);
                 }
@@ -461,12 +525,28 @@ impl Extras {
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
         text.push_str(&format!(
-            "voiceChat:{}\nvoiceHud:{}\np2pUdp:{}\nskinSync:{}\nwaypoints:{}\n",
+            "voiceChat:{}\nvoiceHud:{}\np2pUdp:{}\nskinSync:{}\nwaypoints:{}\nentityLod:{}\nfastTextures:{}\nquickMenu:{}\npipelineCache:{}\ndirtyBatching:{}\ndynamicFrameBudget:{}\nmobLod:{}\ndropCpuMips:{}\nminimapMobs:{}\nminimapPlayers:{}\nitemDurability:{}\nfrustumStreaming:{}\nweakPcMode:{}\nlowSpecBudget:{}\nfastBoot:{}\ndynamicResolution:{}\n",
             bool_text(self.voice_chat),
             bool_text(self.voice_hud),
             bool_text(self.p2p_udp),
             bool_text(self.skin_sync),
             bool_text(self.waypoints),
+            bool_text(self.entity_lod),
+            bool_text(self.fast_textures),
+            bool_text(self.quick_menu),
+            bool_text(self.pipeline_cache),
+            bool_text(self.dirty_batching),
+            bool_text(self.dynamic_frame_budget),
+            bool_text(self.mob_lod),
+            bool_text(self.drop_cpu_mips),
+            bool_text(self.minimap_mobs),
+            bool_text(self.minimap_players),
+            bool_text(self.item_durability),
+            bool_text(self.frustum_streaming),
+            bool_text(self.weak_pc_mode),
+            bool_text(self.low_spec_budget),
+            bool_text(self.fast_boot),
+            bool_text(self.dynamic_resolution),
         ));
         self.pvp.serialize(&mut text);
         text
@@ -669,6 +749,42 @@ pub enum Item {
     Minimap,
     /// Built-in zoom (`C` key).
     Zoom,
+    /// Skip distant (>48 blocks) 3D skin layers & block entity animations.
+    EntityLod,
+    /// Parallel mipmap & fast texture upload optimization.
+    FastTextures,
+    /// In-game quick overlay menu (`O` key).
+    QuickMenu,
+    /// Disk wgpu pipeline cache (`pipeline_cache`).
+    PipelineCache,
+    /// Batch/deduplicate dirty section remeshing (`dirty_batching`).
+    DirtyBatching,
+    /// Adaptive chunk/mesh upload budget (`dynamic_frame_budget`).
+    DynamicFrameBudget,
+    /// Throttle distant mob skinning/animations (`mob_lod`).
+    MobLod,
+    /// Free CPU mip buffers after GPU upload (`drop_cpu_mips`).
+    DropCpuMips,
+    /// Show mob dots on minimap (`minimap_mobs`).
+    MinimapMobs,
+    /// Show player dots on minimap (`minimap_players`).
+    MinimapPlayers,
+    /// Round vs square minimap (`minimap_round`).
+    MinimapRound,
+    /// Rotate minimap with camera (`minimap_rotate`).
+    MinimapRotate,
+    /// Always show item durability in tooltips (`item_durability`).
+    ItemDurability,
+    /// Prioritize chunk streaming in front of camera (`frustum_streaming`).
+    FrustumStreaming,
+    /// Weak-PC 2015 mode (`weak_pc_mode`).
+    WeakPcMode,
+    /// Cap particle & distant item bursts (`low_spec_budget`).
+    LowSpecBudget,
+    /// Faster world entry & parallel mipmap boot (`fast_boot`).
+    FastBoot,
+    /// Dynamic resolution scaling on FPS drops (`dynamic_resolution`).
+    DynamicResolution,
     /// On the PvP & HUD page (`pvp::rows`).
     Pvp(crate::pvp::Opt),
 }
@@ -693,6 +809,24 @@ pub fn rows() -> Vec<Result<Item, &'static str>> {
         Ok(Waypoints),
         Ok(Minimap),
         Ok(Zoom),
+        Ok(EntityLod),
+        Ok(FastTextures),
+        Ok(QuickMenu),
+        Ok(PipelineCache),
+        Ok(DirtyBatching),
+        Ok(DynamicFrameBudget),
+        Ok(MobLod),
+        Ok(DropCpuMips),
+        Ok(MinimapMobs),
+        Ok(MinimapPlayers),
+        Ok(MinimapRound),
+        Ok(MinimapRotate),
+        Ok(ItemDurability),
+        Ok(FrustumStreaming),
+        Ok(WeakPcMode),
+        Ok(LowSpecBudget),
+        Ok(FastBoot),
+        Ok(DynamicResolution),
         Err("horizon.extras.header.multiplayer"),
         Ok(AutoReconnect),
         Ok(P2pUdp),
@@ -757,6 +891,24 @@ impl Item {
             Item::Waypoints => "horizon.extras.waypoints",
             Item::Minimap => "horizon.extras.minimap",
             Item::Zoom => "horizon.extras.zoom",
+            Item::EntityLod => "horizon.extras.entity_lod",
+            Item::FastTextures => "horizon.extras.fast_textures",
+            Item::QuickMenu => "horizon.extras.quick_menu",
+            Item::PipelineCache => "horizon.extras.pipeline_cache",
+            Item::DirtyBatching => "horizon.extras.dirty_batching",
+            Item::DynamicFrameBudget => "horizon.extras.dynamic_frame_budget",
+            Item::MobLod => "horizon.extras.mob_lod",
+            Item::DropCpuMips => "horizon.extras.drop_cpu_mips",
+            Item::MinimapMobs => "horizon.extras.minimap_mobs",
+            Item::MinimapPlayers => "horizon.extras.minimap_players",
+            Item::MinimapRound => "horizon.extras.minimap_round",
+            Item::MinimapRotate => "horizon.extras.minimap_rotate",
+            Item::ItemDurability => "horizon.extras.item_durability",
+            Item::FrustumStreaming => "horizon.extras.frustum_streaming",
+            Item::WeakPcMode => "horizon.extras.weak_pc_mode",
+            Item::LowSpecBudget => "horizon.extras.low_spec_budget",
+            Item::FastBoot => "horizon.extras.fast_boot",
+            Item::DynamicResolution => "horizon.extras.dynamic_resolution",
             Item::Pvp(o) => o.caption_key(),
         }
     }
@@ -797,6 +949,24 @@ impl Item {
             Item::Waypoints => "horizon.extras.waypoints.tooltip",
             Item::Minimap => "horizon.extras.minimap.tooltip",
             Item::Zoom => "horizon.extras.zoom.tooltip",
+            Item::EntityLod => "horizon.extras.entity_lod.tooltip",
+            Item::FastTextures => "horizon.extras.fast_textures.tooltip",
+            Item::QuickMenu => "horizon.extras.quick_menu.tooltip",
+            Item::PipelineCache => "horizon.extras.pipeline_cache.tooltip",
+            Item::DirtyBatching => "horizon.extras.dirty_batching.tooltip",
+            Item::DynamicFrameBudget => "horizon.extras.dynamic_frame_budget.tooltip",
+            Item::MobLod => "horizon.extras.mob_lod.tooltip",
+            Item::DropCpuMips => "horizon.extras.drop_cpu_mips.tooltip",
+            Item::MinimapMobs => "horizon.extras.minimap_mobs.tooltip",
+            Item::MinimapPlayers => "horizon.extras.minimap_players.tooltip",
+            Item::MinimapRound => "horizon.extras.minimap_round.tooltip",
+            Item::MinimapRotate => "horizon.extras.minimap_rotate.tooltip",
+            Item::ItemDurability => "horizon.extras.item_durability.tooltip",
+            Item::FrustumStreaming => "horizon.extras.frustum_streaming.tooltip",
+            Item::WeakPcMode => "horizon.extras.weak_pc_mode.tooltip",
+            Item::LowSpecBudget => "horizon.extras.low_spec_budget.tooltip",
+            Item::FastBoot => "horizon.extras.fast_boot.tooltip",
+            Item::DynamicResolution => "horizon.extras.dynamic_resolution.tooltip",
             Item::Pvp(o) => o.description_key(),
         }
     }
@@ -837,8 +1007,8 @@ impl Item {
             Item::CosmeticsOthers => "Other players' cosmetics",
             Item::CosmeticsHideFx => "Hide other players' trails and auras",
             Item::CosmeticsSolo => "In single player",
-            Item::HorizonMarks => "Horizon logos",
-            Item::HorizonMe => "Show me as Horizon",
+            Item::HorizonMarks => "Phantom logos",
+            Item::HorizonMe => "Show me as Phantom",
             Item::VoiceChat => "Voice Chat (V / M)",
             Item::VoiceHud => "Voice Chat HUD",
             Item::P2pUdp => "Direct P2P UDP",
@@ -846,6 +1016,24 @@ impl Item {
             Item::Waypoints => "Waypoints & Death Marker",
             Item::Minimap => "Minimap (Surface & Caves)",
             Item::Zoom => "Zoom (Hold C)",
+            Item::EntityLod => "Smart Entity & BlockEntity LOD",
+            Item::FastTextures => "Fast Parallel Textures",
+            Item::QuickMenu => "Quick Overlay Menu (O)",
+            Item::PipelineCache => "Disk Shader Pipeline Cache",
+            Item::DirtyBatching => "Dirty Section Batching",
+            Item::DynamicFrameBudget => "Adaptive Frame Upload Budget",
+            Item::MobLod => "Distant Mob Animation LOD",
+            Item::DropCpuMips => "Free CPU Mip Buffers",
+            Item::MinimapMobs => "Minimap: Mob Icons",
+            Item::MinimapPlayers => "Minimap: Player Icons",
+            Item::MinimapRound => "Minimap: Round Shape",
+            Item::MinimapRotate => "Minimap: Rotate With View",
+            Item::ItemDurability => "Always Show Item Durability",
+            Item::FrustumStreaming => "Flight Forward Chunk Priority",
+            Item::WeakPcMode => "Weak PC Mode (2015)",
+            Item::LowSpecBudget => "Particle & Item Burst Cap",
+            Item::FastBoot => "Fast World & Asset Boot",
+            Item::DynamicResolution => "Dynamic Resolution Guard",
             Item::Pvp(o) => o.caption(),
         }
     }
@@ -860,11 +1048,15 @@ impl Item {
             Pvp(o) => return o.parent().map(Pvp),
             VoiceHud => VoiceChat,
             P2pUdp => VoiceChat,
+            MinimapMobs | MinimapPlayers | MinimapRound | MinimapRotate => Minimap,
             Fullbright | DynamicLights | OwnNameTag | HideBlockParticles | MouseTweaks | Sort
             | AutoReconnect | NoAi | AgentControl | ReproKeys | DiscordPresence | Splitscreen
             | ChatAnimation | WheelCyclesSettings | MusicPage | PackBrowser | CosmeticsMine
             | CosmeticsOthers | CosmeticsHideFx | CosmeticsSolo | HorizonMarks | HorizonMe
-            | Pregen | VoiceChat | SkinSync | Waypoints | Minimap | Zoom => {
+            | Pregen | VoiceChat | SkinSync | Waypoints | Minimap | Zoom | EntityLod
+            | FastTextures | QuickMenu | PipelineCache | DirtyBatching | DynamicFrameBudget
+            | MobLod | DropCpuMips | ItemDurability | FrustumStreaming | WeakPcMode
+            | LowSpecBudget | FastBoot | DynamicResolution => {
                 return None;
             }
         })
@@ -914,7 +1106,7 @@ impl Item {
                 "Hides and turns off every AI feature: agent control, phantom-ctl and the MCP servers. The launcher's switch too."
             }
             Item::DiscordPresence => {
-                "Shows Playing Horizon on your Discord profile while Discord runs: menus, single player or multiplayer, the dimension and the time played. Never a world's name or a server's address."
+                "Shows Playing Phantom on your Discord profile while Discord runs: menus, single player or multiplayer, the dimension and the time played. Never a world's name or a server's address."
             }
             Item::Splitscreen => {
                 "In a world, another controller can join as a new player: press A when it asks, then pick a profile and where to play."
@@ -926,10 +1118,10 @@ impl Item {
                 "F3+R starts or stops a repro recording and F3+E writes its bundle. Off by default: a recording copies the world."
             }
             Item::CosmeticsMine => {
-                "Hidden: every Horizon player sees you without your cosmetics, you included. The same switch as the launcher's Wardrobe."
+                "Hidden: every Phantom player sees you without your cosmetics, you included. The same switch as the launcher's Wardrobe."
             }
             Item::CosmeticsOthers => {
-                "What other Horizon players wear: everything, only their name tag styles, or nothing. Hidden unless you own cosmetics, until you choose. Hidden, the game never asks what they wear."
+                "What other Phantom players wear: everything, only their name tag styles, or nothing. Hidden unless you own cosmetics, until you choose. Hidden, the game never asks what they wear."
             }
             Item::CosmeticsHideFx => {
                 "Other players' trails and auras stay hidden; their other cosmetics still show. Off by default."
@@ -938,10 +1130,10 @@ impl Item {
                 "Show your cosmetics and your name tag's badge in your single-player worlds too (your name tag with Own name tag). Off: only on servers."
             }
             Item::HorizonMarks => {
-                "Show the Horizon logo next to Horizon players: a small logo before the names of other players who use Horizon, above their heads and in the player list. Only Horizon players see it: servers receive nothing."
+                "Show the Phantom logo next to Phantom players: a small logo before the names of other players who use Phantom, above their heads and in the player list. Only Phantom players see it: servers receive nothing."
             }
             Item::HorizonMe => {
-                "Show me as a Horizon player: other Horizon players see the logo by your name. On, the service answers anyone who asks about you that you played Horizon in the last 3 hours; off, it never reports you."
+                "Show me as a Phantom player: other Phantom players see the logo by your name. On, the service answers anyone who asks about you that you played Phantom in the last 3 hours; off, it never reports you."
             }
             Item::VoiceChat => {
                 "Proximity voice chat over LAN and Playit.gg: hold V to talk, press M to mute/unmute."
@@ -963,6 +1155,60 @@ impl Item {
             }
             Item::Zoom => {
                 "Hold C to zoom smoothly into the distance; scroll wheel adjusts magnification (2x-12x)."
+            }
+            Item::EntityLod => {
+                "Skips expensive 3D skin layers and distant (>48 blocks) block-entity animations to boost FPS."
+            }
+            Item::FastTextures => {
+                "Uses parallel multi-core mipmap generation and fast texture processing for HD resource packs."
+            }
+            Item::QuickMenu => {
+                "Press O in-game to open a quick overlay menu for toggling voice, minimap, zoom, lights and LOD."
+            }
+            Item::PipelineCache => {
+                "Saves compiled GPU pipeline state to disk so restarts and shader pack reloads hitch less."
+            }
+            Item::DirtyBatching => {
+                "Deduplicates and prioritizes nearby dirty sections during mass block updates to prevent remesh spikes."
+            }
+            Item::DynamicFrameBudget => {
+                "Adapts per-frame chunk mesh upload count to frame time to keep FPS smooth while loading terrain."
+            }
+            Item::MobLod => {
+                "Throttles skinning and animation updates for distant mobs (>48 blocks) to save CPU."
+            }
+            Item::DropCpuMips => {
+                "Releases temporary CPU mipmap pixel buffers after uploading textures to GPU memory."
+            }
+            Item::MinimapMobs => {
+                "Shows nearby mobs as colored dots on the minimap."
+            }
+            Item::MinimapPlayers => {
+                "Shows nearby players on the minimap."
+            }
+            Item::MinimapRound => {
+                "Switches the minimap between a circular and square frame."
+            }
+            Item::MinimapRotate => {
+                "Rotates the minimap to match your camera heading."
+            }
+            Item::ItemDurability => {
+                "Always shows current/max durability in item tooltips even without F3+H."
+            }
+            Item::FrustumStreaming => {
+                "Prioritizes generating and loading chunks in front of your view when flying or sprinting."
+            }
+            Item::WeakPcMode => {
+                "Aggressive CPU/GPU preset for older laptops and PCs (i3/Intel HD/legacy Radeon): tighter mob and item distances."
+            }
+            Item::LowSpecBudget => {
+                "Caps excessive particle and distant dropped-item bursts to prevent FPS drops on older GPUs."
+            }
+            Item::FastBoot => {
+                "Uses parallel texture prep and higher initial chunk upload budget for faster game and world entry."
+            }
+            Item::DynamicResolution => {
+                "Automatically lowers 3D render scale slightly during heavy FPS drops while keeping HUD sharp."
             }
             Item::Pvp(o) => o.description(),
             Item::WheelCyclesSettings => {
@@ -1002,7 +1248,10 @@ impl Item {
             | Item::SkinSync
             | Item::Waypoints
             | Item::Minimap
-            | Item::Zoom => Some(Cost::Low),
+            | Item::Zoom
+            | Item::EntityLod
+            | Item::FastTextures
+            | Item::QuickMenu => Some(Cost::Low),
             _ => None,
         }
     }
@@ -1040,6 +1289,24 @@ impl Item {
             Item::Waypoints => e.waypoints,
             Item::Minimap => e.minimap,
             Item::Zoom => e.zoom,
+            Item::EntityLod => e.entity_lod,
+            Item::FastTextures => e.fast_textures,
+            Item::QuickMenu => e.quick_menu,
+            Item::PipelineCache => e.pipeline_cache,
+            Item::DirtyBatching => e.dirty_batching,
+            Item::DynamicFrameBudget => e.dynamic_frame_budget,
+            Item::MobLod => e.mob_lod,
+            Item::DropCpuMips => e.drop_cpu_mips,
+            Item::MinimapMobs => e.minimap_mobs,
+            Item::MinimapPlayers => e.minimap_players,
+            Item::MinimapRound => e.minimap_round,
+            Item::MinimapRotate => e.minimap_rotate,
+            Item::ItemDurability => e.item_durability,
+            Item::FrustumStreaming => e.frustum_streaming,
+            Item::WeakPcMode => e.weak_pc_mode,
+            Item::LowSpecBudget => e.low_spec_budget,
+            Item::FastBoot => e.fast_boot,
+            Item::DynamicResolution => e.dynamic_resolution,
             Item::Pvp(o) => return o.switch(&e.pvp),
             _ => return None,
         })
@@ -1112,6 +1379,24 @@ impl Item {
             Item::Waypoints => e.waypoints = !e.waypoints,
             Item::Minimap => e.minimap = !e.minimap,
             Item::Zoom => e.zoom = !e.zoom,
+            Item::EntityLod => e.entity_lod = !e.entity_lod,
+            Item::FastTextures => e.fast_textures = !e.fast_textures,
+            Item::QuickMenu => e.quick_menu = !e.quick_menu,
+            Item::PipelineCache => e.pipeline_cache = !e.pipeline_cache,
+            Item::DirtyBatching => e.dirty_batching = !e.dirty_batching,
+            Item::DynamicFrameBudget => e.dynamic_frame_budget = !e.dynamic_frame_budget,
+            Item::MobLod => e.mob_lod = !e.mob_lod,
+            Item::DropCpuMips => e.drop_cpu_mips = !e.drop_cpu_mips,
+            Item::MinimapMobs => e.minimap_mobs = !e.minimap_mobs,
+            Item::MinimapPlayers => e.minimap_players = !e.minimap_players,
+            Item::MinimapRound => e.minimap_round = !e.minimap_round,
+            Item::MinimapRotate => e.minimap_rotate = !e.minimap_rotate,
+            Item::ItemDurability => e.item_durability = !e.item_durability,
+            Item::FrustumStreaming => e.frustum_streaming = !e.frustum_streaming,
+            Item::WeakPcMode => e.weak_pc_mode = !e.weak_pc_mode,
+            Item::LowSpecBudget => e.low_spec_budget = !e.low_spec_budget,
+            Item::FastBoot => e.fast_boot = !e.fast_boot,
+            Item::DynamicResolution => e.dynamic_resolution = !e.dynamic_resolution,
             Item::Pvp(o) => o.cycle(&mut e.pvp, back),
             Item::SortKey => {}
         }
@@ -1211,8 +1496,9 @@ mod tests {
     fn everything_is_off_by_default_and_round_trips() {
         let d = Extras::default();
         assert!(!d.fullbright && d.dynamic_lights);
-        assert!(d.zoom && d.zoom_key == "key.keyboard.c");
-        assert!(!d.fps && !d.keystrokes && !d.minimap && !d.auto_reconnect);
+        assert!(d.zoom && d.zoom_key == "key.keyboard.c" && !d.minimap && !d.voice_chat);
+        assert!(d.entity_lod && d.fast_textures && !d.quick_menu);
+        assert!(!d.fps && !d.keystrokes && !d.auto_reconnect);
         assert!(!d.mouse_tweaks && !d.sort && !d.own_name_tag && !d.ui_sound_reserve);
         assert!(!d.hide_block_particles && !d.pregen);
         assert!(!d.music_page && d.music_off.is_empty());

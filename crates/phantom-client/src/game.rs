@@ -540,7 +540,7 @@ const AUTO_UPLOAD_TIME: Duration = Duration::from_millis(2);
 /// `AUTO_UPLOAD_TIME` while the view's terrain is still arriving (a world's
 /// open, a teleport): the meshes waiting then are the view itself, not edits
 /// to it, so a frame gives them more of its time to fill the view sooner.
-const AUTO_UPLOAD_TIME_ARRIVING: Duration = Duration::from_millis(6);
+const AUTO_UPLOAD_TIME_ARRIVING: Duration = Duration::from_millis(16);
 /// A frame's finished meshes up to this many upload at once, unqueued.
 const AUTO_UPLOADS_AT_ONCE: usize = 8;
 
@@ -3207,6 +3207,10 @@ struct Game<'a> {
     /// When an agent's last command came.
     agent_last: Option<Instant>,
     frame_stats: phantom_client::control::FrameStats,
+    /// Live runtime resolution scale (%) when dynamic resolution or weak-GPU auto-tiering is active.
+    dyn_res_scale: Option<u32>,
+    /// Frame cooldown between dynamic resolution adjustments.
+    dyn_res_cooldown: u32,
     /// This play session's frame and tick times, for opt-in performance statistics.
     perf: phantom_client::telemetry::Session,
     /// Control replies waiting for a rendered frame or a benchmark deadline.
@@ -8808,7 +8812,10 @@ impl Game<'_> {
     /// lectern, a sign, a server dialog, the code of conduct, a link or
     /// server pack prompt (vanilla's `Minecraft.screen` is set for each).
     fn screen_over_playing(&self) -> bool {
-        self.book.is_some() || self.sign_edit.is_some() || self.prompt_open()
+        self.book.is_some()
+            || self.sign_edit.is_some()
+            || self.prompt_open()
+            || self.extras.world_map_open
     }
     /// A prompt is up: over the world or over another open screen, it takes the input and is
     /// answered first, in the order of `handle_window_event`'s arms and of what draws on top.
@@ -12028,9 +12035,18 @@ impl Game<'_> {
                     Vec::new()
                 };
             let shadow_only_at: HashSet<[i32; 3]> = shadow_only.iter().map(|b| b.0).collect();
+            let entity_lod = self.settings.extras.entity_lod;
             let dynamic_visible = |pos: [i32; 3], state: u32, lo: glam::DVec3, hi: glam::DVec3| {
                 if off_screen(state) || shadow_only_at.contains(&pos) {
                     return true;
+                }
+                if entity_lod {
+                    let dx = f64::from(pos[0]) + 0.5 - camera.x;
+                    let dy = f64::from(pos[1]) + 0.5 - camera.y;
+                    let dz = f64::from(pos[2]) + 0.5 - camera.z;
+                    if dx * dx + dy * dy + dz * dz > 64.0 * 64.0 {
+                        return false;
+                    }
                 }
                 if let Some(view) = view
                     && !view.intersects(
@@ -15642,8 +15658,15 @@ impl Game<'_> {
         // LocalPlayer.refreshChatAbilities: the chat shows what the Chat option allows.
         let abilities = self.chat_abilities();
         self.ui.chat.set_abilities(&self.gui.atlas.font, abilities);
-        let render_distance_changed = self.streaming.radius != self.settings.render_distance;
-        self.streaming.radius = self.settings.render_distance;
+        let weak_device = self.settings.extras.weak_pc_mode
+            || self.renderer.as_ref().is_some_and(|r| r.is_weak_gpu());
+        let effective_rd = if weak_device {
+            self.settings.render_distance.min(8)
+        } else {
+            self.settings.render_distance
+        };
+        let render_distance_changed = self.streaming.radius != effective_rd;
+        self.streaming.radius = effective_rd;
         // Options.renderDistance, biomeBlendRadius, ambientOcclusion,
         // cutoutLeaves and the leaf-culling mode: LevelExtractor.allChanged
         // when they change.
@@ -18241,7 +18264,18 @@ impl Game<'_> {
         let reduced = g.far_detail == phantom_client::graphics::FarDetail::Reduced;
         let distance = match self.server_far_terrain() {
             Some(offer) => g.lod_distance.min(offer.distance),
-            None => g.lod_distance,
+            None => {
+                if g.lod_distance == 0
+                    && self.remote.is_some()
+                    && self.integrated.is_none()
+                    && !self.settings.extras.weak_pc_mode
+                    && !self.renderer.as_ref().is_some_and(|r| r.is_weak_gpu())
+                {
+                    24
+                } else {
+                    g.lod_distance
+                }
+            }
         };
         (distance, reduced)
     }
@@ -18466,7 +18500,13 @@ impl Game<'_> {
         self.streaming
             .extra
             .extend(waiting.into_iter().map(|chunk| (chunk, 0)));
-        let (uploads, unloaded) =
+        self.streaming.look_dir = if self.settings.extras.frustum_streaming {
+            let (s, c) = self.yaw.to_radians().sin_cos();
+            Some([-s, c])
+        } else {
+            None
+        };
+        let (mut uploads, unloaded) =
             phantom_client::spans::time("streaming", || self.streaming.update(&mut self.world));
         self.streaming.extra.truncate(areas);
         self.spawn_fresh_chunks();
@@ -18541,11 +18581,37 @@ impl Game<'_> {
             .as_ref()
             .map(|p| [p.position.x, p.position.y, p.position.z])
             .and_then(|camera| self.lod_aim(camera));
+        let last_frame_ms = self.frame_stats.last_ms();
+        let dirty_batching = self.settings.extras.dirty_batching;
+        let dynamic_budget = self.settings.extras.dynamic_frame_budget;
+        if dirty_batching && uploads.len() > 1 {
+            let mut seen = phantom_client::fast_hash::FxHashSet::default();
+            let mut dupes = Vec::new();
+            let mut deduped = Vec::with_capacity(uploads.len());
+            for item in uploads.into_iter().rev() {
+                if seen.insert(item.0) {
+                    deduped.push(item);
+                } else {
+                    dupes.push(item);
+                }
+            }
+            deduped.reverse();
+            uploads = deduped;
+            if !dupes.is_empty() {
+                self.streaming.free(dupes);
+            }
+        }
         if let Some(renderer) = self.renderer.as_mut() {
             let g = &self.settings.horizon;
             let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0;
             let is_sprinting = self.player.as_ref().is_some_and(|p| p.sprinting);
-            let max_auto_uploads = if is_sprinting { 3 } else { AUTO_UPLOADS_AT_ONCE };
+            let max_auto_uploads = if dynamic_budget && last_frame_ms > 14.0 {
+                2
+            } else if is_sprinting {
+                3
+            } else {
+                AUTO_UPLOADS_AT_ONCE
+            };
             // The meshes, once copied, are freed by a worker (`Streaming::free`).
             if !budgeted && self.pending_uploads.is_empty() && uploads.len() <= max_auto_uploads
             {
@@ -18576,7 +18642,23 @@ impl Game<'_> {
                     }
                 }
                 let centre = self.streaming.center;
-                let far = |k: &(i32, i32, i32)| (k.0 - centre.0).pow(2) + (k.2 - centre.1).pow(2);
+                let look = self.streaming.look_dir;
+                let far = |k: &(i32, i32, i32)| {
+                    let dx = (k.0 - centre.0) as f32;
+                    let dz = (k.2 - centre.1) as f32;
+                    let d2 = dx * dx + dz * dz;
+                    if let Some([lx, lz]) = look
+                        && d2 > 4.0
+                    {
+                        let dot = (dx * lx + dz * lz) / d2.sqrt();
+                        if dot > 0.35 {
+                            return (d2 * 0.75) as i32;
+                        } else if dot < -0.15 {
+                            return (d2 * 2.0) as i32;
+                        }
+                    }
+                    d2 as i32
+                };
                 pending.sort_unstable_by_key(|(k, _)| std::cmp::Reverse(far(k)));
                 let is_sprinting = self.player.as_ref().is_some_and(|p| p.sprinting);
                 let (limit, budget) = if budgeted {
@@ -18597,8 +18679,12 @@ impl Game<'_> {
                 let auto = !budgeted;
                 let auto_time = if arriving {
                     AUTO_UPLOAD_TIME_ARRIVING
+                } else if dynamic_budget && last_frame_ms > 14.0 {
+                    std::time::Duration::from_millis(1)
                 } else if is_sprinting {
                     std::time::Duration::from_millis(2)
+                } else if dynamic_budget && last_frame_ms > 0.0 && last_frame_ms < 6.0 {
+                    std::time::Duration::from_millis(4)
                 } else {
                     AUTO_UPLOAD_TIME
                 };
@@ -18770,6 +18856,7 @@ impl ApplicationHandler for Game<'_> {
             && self.keyboard_mouse
             && (!self.options.offscreen || self.split_window)
             && self.screen == Screen::Playing
+            && !self.extras.world_map_open
             && let DeviceEvent::MouseMotion { delta: (x, y) } = event
         {
             if x != 0.0 || y != 0.0 {
@@ -19328,6 +19415,9 @@ impl Game<'_> {
                         let b = HudBatch::new([r.config.width, r.config.height]);
                         let previous = self.cursor;
                         self.cursor = (position.x as f32 / b.scale, position.y as f32 / b.scale);
+                        if self.extras_world_map_drag(previous) {
+                            return Ok(());
+                        }
                         if self.screen_mouse_dragged(previous) {
                             return Ok(());
                         }
@@ -19409,6 +19499,9 @@ impl Game<'_> {
                         if canceled {
                             return Ok(());
                         }
+                    }
+                    if self.extras_world_map_wheel(d) {
+                        return Ok(());
                     }
                     // A prompt is vanilla's `Minecraft.screen`, the only one MouseHandler.onScroll
                     // tells: the top one hears the wheel, as the click arms below pick it, and
@@ -19634,6 +19727,9 @@ impl Game<'_> {
                 }
                 WindowEvent::MouseInput { state, button, .. } => {
                     let pressed = state == ElementState::Pressed;
+                    if self.extras_world_map_mouse(button, pressed) {
+                        return Ok(());
+                    }
                     if matches!(self.screen, Screen::Inventory | Screen::Creative)
                         && let Some(key) = self
                             .settings
@@ -20080,6 +20176,12 @@ impl Game<'_> {
                         self.extras_zoom_key(key, event.state == ElementState::Pressed);
                         self.voice_key(key, event.state == ElementState::Pressed);
                         self.waypoint_key(key, event.state == ElementState::Pressed);
+                        if self.extras_world_map_key(key, event.state == ElementState::Pressed) {
+                            return Ok(());
+                        }
+                        if self.extras_quick_menu_key(key, event.state == ElementState::Pressed) {
+                            return Ok(());
+                        }
                     }
                     // Screen.keyPressed sees the physical key, repeats included.
                     if event.state == ElementState::Pressed
@@ -20307,6 +20409,41 @@ impl Game<'_> {
                     }
                     if rendered {
                         self.frame_stats.record(elapsed.as_secs_f32() * 1000.0);
+                        if self.screen == Screen::Playing
+                            && (self.settings.extras.dynamic_resolution
+                                || self.renderer.as_ref().is_some_and(|r| r.is_weak_gpu()))
+                        {
+                            if self.dyn_res_cooldown > 0 {
+                                self.dyn_res_cooldown -= 1;
+                            } else {
+                                self.dyn_res_cooldown = 120;
+                                let base = if self.settings.extras.weak_pc_mode {
+                                    self.settings.horizon.resolution_scale.min(75)
+                                } else {
+                                    self.settings.horizon.resolution_scale
+                                };
+                                let cur = self.dyn_res_scale.unwrap_or(base);
+                                let ms = self.frame_stats.last_ms();
+                                let next = if ms > 26.0 && cur > 50 {
+                                    (cur - 5).max(50)
+                                } else if ms > 0.0 && ms < 11.0 && cur < base {
+                                    (cur + 5).min(base)
+                                } else {
+                                    cur
+                                };
+                                if next != cur || self.dyn_res_scale.is_none() {
+                                    self.dyn_res_scale = Some(next);
+                                    if let Some(r) = self.renderer.as_mut() {
+                                        r.set_world_post(
+                                            next as f32 / 100.0,
+                                            self.settings.horizon.fxaa,
+                                            self.settings.horizon.taa,
+                                            self.settings.horizon.upscaling.ratio(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
                         self.debug_charts.frame_times.log(elapsed.as_nanos() as i64);
                         if self.frames == 0 {
                             // The launcher times Play to this line (launcher/src/perf.rs).
@@ -20461,6 +20598,28 @@ impl Game<'_> {
                     input_trace::InputOrigin::Game,
                 );
             } else {
+                if self.options.benchmark.is_none() && self.options.frames.is_none() {
+                    let target_frame = if !self.focused {
+                        Duration::from_millis(66)
+                    } else if self.title.is_some()
+                        || self.screen == Screen::Paused
+                        || self.extras.world_map_open
+                    {
+                        Duration::from_millis(33)
+                    } else if self.renderer.as_ref().is_some_and(|r| r.is_weak_gpu())
+                        || self.settings.extras.weak_pc_mode
+                    {
+                        Duration::from_millis(16)
+                    } else {
+                        Duration::ZERO
+                    };
+                    if !target_frame.is_zero() {
+                        let wait = target_frame.saturating_sub(self.frame_end.elapsed());
+                        if !wait.is_zero() {
+                            std::thread::sleep(wait);
+                        }
+                    }
+                }
                 w.request_redraw();
             }
         } else if self.options.headless {
@@ -20928,6 +21087,8 @@ impl<'a> Game<'a> {
             agent_control_on: false,
             agent_last: None,
             frame_stats: Default::default(),
+            dyn_res_scale: None,
+            dyn_res_cooldown: 120,
             perf: Default::default(),
             pending_screenshot: None,
             screenshot_sequence: None,
@@ -22025,29 +22186,55 @@ fn load_resources(
         }
     };
     let (core, loaded_gui, entity_models) = loop {
-        let (ui, core, entity_models) = std::thread::scope(|scope| {
-            let core = Step::spawn(scope, parallel, "core", || {
-                // A failed pack starts core again from the game's own
-                // resources, which the world's preload must read: with packs
-                // it waits for the core that loaded.
-                let early = launch_world.filter(|_| root == vanilla_root);
-                startup::time("core", || {
-                    load_core(&root, headless, parallel, progress, early)
+        // When showing the main menu (`menu == true`), prioritize the UI bundle first so `core`
+        // workers don't starve `ui.atlas` / disk I/O and delay `title.shown` by 2–3x.
+        let early_ui = menu.then(|| load_ui(&root).map(|ui| offer(ui, &root)));
+        let (ui, core, entity_models) = if let Some(ui) = early_ui {
+            if ui.is_err() && root != vanilla_root {
+                (ui, Ok(Err(String::new())), None)
+            } else {
+                std::thread::scope(|scope| {
+                    let core = Step::spawn(scope, parallel, "core", || {
+                        let early = launch_world.filter(|_| root == vanilla_root);
+                        startup::time("core", || {
+                            load_core(&root, headless, parallel, progress, early)
+                        })
+                    });
+                    let entity_models = (!headless).then(|| {
+                        Step::spawn(scope, parallel, "entity_models", || {
+                            startup::time("core.entity_models", || {
+                                phantom_client::mobs::EntityModelDocument::load(&root).ok()
+                            })
+                        })
+                    });
+                    (ui, core.join(), entity_models.and_then(|step| step.join()))
                 })
-            });
-            // The handoff's entity models, the rest worker's mob models and
-            // its transformers all read this one document. A server draws
-            // none of them.
-            let entity_models = (!headless).then(|| {
-                Step::spawn(scope, parallel, "entity_models", || {
-                    startup::time("core.entity_models", || {
-                        phantom_client::mobs::EntityModelDocument::load(&root).ok()
+            }
+        } else {
+            std::thread::scope(|scope| {
+                let core = Step::spawn(scope, parallel, "core", || {
+                    // A failed pack starts core again from the game's own
+                    // resources, which the world's preload must read: with packs
+                    // it waits for the core that loaded.
+                    let early = launch_world.filter(|_| root == vanilla_root);
+                    startup::time("core", || {
+                        load_core(&root, headless, parallel, progress, early)
                     })
-                })
-            });
-            let ui = load_ui(&root).map(|ui| offer(ui, &root));
-            (ui, core.join(), entity_models.and_then(|step| step.join()))
-        });
+                });
+                // The handoff's entity models, the rest worker's mob models and
+                // its transformers all read this one document. A server draws
+                // none of them.
+                let entity_models = (!headless).then(|| {
+                    Step::spawn(scope, parallel, "entity_models", || {
+                        startup::time("core.entity_models", || {
+                            phantom_client::mobs::EntityModelDocument::load(&root).ok()
+                        })
+                    })
+                });
+                let ui = load_ui(&root).map(|ui| offer(ui, &root));
+                (ui, core.join(), entity_models.and_then(|step| step.join()))
+            })
+        };
         let packs = root != vanilla_root;
         let failure = match (ui, core) {
             (Ok(gui), Ok(Ok(core))) => break (core, gui, entity_models),
@@ -22975,7 +23162,7 @@ struct Loading {
 }
 /// How long the handoff waits for the first title frame before building the
 /// world renderer anyway (a hidden window may never be asked to redraw).
-const TITLE_FRAME_WAIT: Duration = Duration::from_secs(1);
+const TITLE_FRAME_WAIT: Duration = Duration::from_millis(20);
 impl Loading {
     /// The world renderer is built on the main thread, so building it before
     /// the title is on the screen holds the title back by that build. Wait for
@@ -23147,6 +23334,7 @@ impl Loading {
             if self.options.as_ref().is_some_and(|o| o.offscreen) {
                 self.draw();
             } else {
+                std::thread::sleep(Duration::from_millis(33));
                 w.request_redraw();
             }
         }

@@ -1326,9 +1326,11 @@ pub enum Page {
     Pvp,
     /// CreditsAndAttributionScreen.
     Credits,
-    /// Horizon Settings: every page Horizon adds, as a mod's settings
+    /// Phantom Settings: every page Phantom adds, as a mod's settings
     /// screen hangs off vanilla's Options.
     Horizon,
+    /// Phantom Advanced: quick toggles for minimap, voice, LOD and optimizations.
+    PhantomAdvanced,
     /// Replay Studio: saved recordings browser and 3D video editor launcher.
     Studio,
     /// AI Agent: agent control on or off, whether an agent is connected, the connection details.
@@ -1825,6 +1827,7 @@ fn wide_extras(s: &Settings, width: impl Fn(&str) -> f32) -> Vec<crate::extras::
 fn horizon_page_tooltip(page: Page) -> Option<&'static str> {
     Some(match page {
         Page::Horizon => "horizon.pages.settings.tooltip",
+        Page::PhantomAdvanced => "horizon.pages.phantom_advanced.tooltip",
         Page::Studio => "horizon.pages.studio.tooltip",
         Page::Graphics => "horizon.pages.graphics.tooltip",
         Page::GraphicsAdvanced => "horizon.pages.graphics_advanced.tooltip",
@@ -2388,6 +2391,7 @@ impl OptionsUi {
             Page::Pvp => "horizon.pages.pvp",
             Page::Credits => "credits_and_attribution.screen.title",
             Page::Horizon => "horizon.pages.settings",
+            Page::PhantomAdvanced => "horizon.pages.phantom_advanced",
             Page::Studio => "horizon.pages.studio",
             Page::Agent => "horizon.pages.agent",
             Page::SplitProfiles => "horizon.pages.split_profiles",
@@ -2696,9 +2700,7 @@ impl OptionsUi {
             }
             Page::Horizon => {
                 // Two to a row, as vanilla's OptionsList.addSmall lays out
-                // buttons; each opens one of Horizon's settings pages. Each page has
-                // one way in: graphics and shader packs are Video Settings' (the graphics
-                // screen), the controller is Controls', mods are the Options screen's.
+                // buttons; each opens one of Phantom's settings pages.
                 let open =
                     |key: &str, page: Page| button(0.0, 0.0, 150.0, tr(key), Act::Push(page));
                 vec![
@@ -2717,23 +2719,57 @@ impl OptionsUi {
                         ),
                         Some(open("horizon.pages.open.studio", Page::Studio)),
                     ),
+                    Row::Buttons(
+                        open("horizon.pages.open.phantom_advanced", Page::PhantomAdvanced),
+                        Some(self.extra_button(s, crate::extras::Item::DiscordPresence)),
+                    ),
                     // No AI hides the AI Agent page and everything AI.
                     Row::Buttons(
-                        self.extra_button(s, crate::extras::Item::DiscordPresence),
-                        Some(if s.extras.no_ai {
+                        if s.extras.no_ai {
                             self.extra_button(s, crate::extras::Item::NoAi)
                         } else {
                             open("horizon.pages.open.agent", Page::Agent)
-                        }),
+                        },
+                        (!s.extras.no_ai).then(|| self.extra_button(s, crate::extras::Item::NoAi)),
                     ),
                 ]
-                .into_iter()
-                .chain(
-                    (!s.extras.no_ai).then(|| {
-                        Row::Buttons(self.extra_button(s, crate::extras::Item::NoAi), None)
-                    }),
-                )
-                .collect()
+            }
+            Page::PhantomAdvanced => {
+                use crate::extras::Item as E;
+                vec![
+                    Row::Buttons(
+                        self.extra_button(s, E::Minimap),
+                        Some(self.extra_button(s, E::MinimapRound)),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::MinimapRotate),
+                        Some(self.extra_button(s, E::MinimapMobs)),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::MinimapPlayers),
+                        Some(self.extra_button(s, E::Waypoints)),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::VoiceChat),
+                        Some(self.extra_button(s, E::VoiceHud)),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::Zoom),
+                        Some(self.extra_button(s, E::DynamicLights)),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::ItemDurability),
+                        Some(self.extra_button(s, E::Pvp(crate::pvp::Opt::HudArmour))),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::Pvp(crate::pvp::Opt::HudArmourCorner)),
+                        Some(self.extra_button(s, E::Pvp(crate::pvp::Opt::HudArmourPercent))),
+                    ),
+                    Row::Buttons(
+                        self.extra_button(s, E::QuickMenu),
+                        Some(self.extra_button(s, E::SkinSync)),
+                    ),
+                ]
             }
             Page::Agent => {
                 let mut rows = vec![Row::Buttons(
@@ -7640,6 +7676,7 @@ mod tests {
                 Page::Pvp,
                 Page::SplitSetup,
                 Page::Studio,
+                Page::PhantomAdvanced,
                 Page::Agent,
             ]
         );

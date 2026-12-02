@@ -29,6 +29,9 @@ pub(super) struct Sharing {
     copied: Option<Instant>,
     /// Sessions carried directly and through the relay so far.
     paths: (u32, u32),
+    /// Previous user settings restored when sharing stops.
+    prev_skin_sync: Option<bool>,
+    prev_p2p_udp: Option<bool>,
 }
 
 pub const HELP: &[&str] = &[
@@ -65,14 +68,24 @@ impl Game<'_> {
             return Err("open a singleplayer world first".into());
         }
         let opened_lan = self.lan_port().is_none();
-        if opened_lan {
+        let (prev_skin_sync, prev_p2p_udp) = if opened_lan {
+            let prev = (
+                Some(self.settings.extras.skin_sync),
+                Some(self.settings.extras.p2p_udp),
+            );
+            // Auto-enable skin sync and P2P UDP when sharing with friends.
+            self.settings.extras.skin_sync = true;
+            self.settings.extras.p2p_udp = true;
             // ShareToLanScreen's defaults, as the world options screen offers them.
             self.lan_open(LanSettings {
                 port: phantom_client::lan::available_port(),
                 guest_commands: false,
                 force_game_mode: true,
             })?;
-        }
+            prev
+        } else {
+            (None, None)
+        };
         let port = self.lan_port().ok_or("the world isn't open to LAN")?;
         let host = match Host::start(HostConfig {
             lan: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
@@ -108,6 +121,8 @@ impl Game<'_> {
             notice: None,
             copied: None,
             paths: (0, 0),
+            prev_skin_sync,
+            prev_p2p_udp,
         });
         Ok(())
     }
@@ -118,6 +133,12 @@ impl Game<'_> {
         let Some(mut sharing) = self.friends.take() else {
             return;
         };
+        if let Some(prev) = sharing.prev_skin_sync {
+            self.settings.extras.skin_sync = prev;
+        }
+        if let Some(prev) = sharing.prev_p2p_udp {
+            self.settings.extras.p2p_udp = prev;
+        }
         sharing.host.stop();
         if sharing.opened_lan {
             self.lan_close(true);
@@ -132,6 +153,12 @@ impl Game<'_> {
     /// The LAN server is closing: the code goes with it.
     pub(super) fn friends_lan_closed(&mut self) {
         if let Some(mut sharing) = self.friends.take() {
+            if let Some(prev) = sharing.prev_skin_sync {
+                self.settings.extras.skin_sync = prev;
+            }
+            if let Some(prev) = sharing.prev_p2p_udp {
+                self.settings.extras.p2p_udp = prev;
+            }
             sharing.host.stop();
         }
     }
@@ -180,10 +207,21 @@ impl Game<'_> {
             self.system_message(Text::literal(text));
         }
         if announce {
-            self.system_message(Text::literal(lang::get_or(
-                "horizon.friends.code_ready",
-                "Your invite code is ready: Game Menu, Play with Friends. Copy it and send it to your friends.",
-            )));
+            self.friends_copy();
+            if let Some(code) = self.friends.as_ref().and_then(|s| s.code.as_deref()) {
+                self.system_message(Text::literal(
+                    lang::get_or(
+                        "horizon.friends.code_copied",
+                        "Invite code copied to clipboard: %s",
+                    )
+                    .replacen("%s", code, 1),
+                ));
+            } else {
+                self.system_message(Text::literal(lang::get_or(
+                    "horizon.friends.code_ready",
+                    "Your invite code is ready: Game Menu, Play with Friends. Copy it and send it to your friends.",
+                )));
+            }
         }
     }
 

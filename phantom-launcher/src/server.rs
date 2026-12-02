@@ -1942,6 +1942,27 @@ pub fn render_server_tab(
         ui.ctx().output_mut(|o| o.copied_text = addr.clone());
         sm.status_msg = Some((true, format!("Скопировано: {addr}")));
     }
+    if let Some(invite_addr) = sm.tunnel_url.clone().or_else(|| sm.public_ip.clone()) {
+        ui.add_space(4.);
+        let link = format!("phantom://join/{invite_addr}");
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new("🔗 Скопировать ссылку-приглашение (phantom://)")
+                        .size(12.5)
+                        .color(theme::YELLOW)
+                        .strong(),
+                )
+                .fill(theme::SIDE)
+                .stroke(Stroke::new(1., theme::BORDER)),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .clicked()
+        {
+            ui.ctx().output_mut(|o| o.copied_text = link.clone());
+            sm.status_msg = Some((true, format!("Ссылка скопирована: {link}")));
+        }
+    }
     ui.add_space(8.);
 
     let right_width = 280.0;

@@ -68,7 +68,7 @@ impl Visbuffer {
             .chain([("VIS_BLOCKS_PER_PAGE", blocks_per_page as f64)])
             .collect();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon visibility buffer"),
+            label: Some("Phantom visibility buffer"),
             source: wgpu::ShaderSource::Wgsl(
                 (include_str!("../terrain.wgsl").to_owned() + include_str!("../visbuffer.wgsl"))
                     .into(),
@@ -248,7 +248,7 @@ impl Visbuffer {
             "Visibility IDs after culling"
         };
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Horizon visibility buffer"),
+            label: Some("Phantom visibility buffer"),
             timestamp_writes: timing.and_then(|t| t.writes(name)),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: ids,
@@ -391,7 +391,7 @@ impl Visbuffer {
             })
             .collect();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Horizon visibility buffer resolve"),
+            label: Some("Phantom visibility buffer resolve"),
             timestamp_writes: timing.and_then(|t| t.writes("Visibility resolve")),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,

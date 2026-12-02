@@ -555,8 +555,22 @@ impl Game<'_> {
                 s.file.int("textureFiltering"),
                 s.file.int("maxAnisotropyBit"),
             );
+            r.set_animate_throttle(s.extras.weak_pc_mode);
+            let active_scale = if s.extras.dynamic_resolution || r.is_weak_gpu() {
+                self.dyn_res_scale.unwrap_or_else(|| {
+                    if s.extras.weak_pc_mode {
+                        s.horizon.resolution_scale.min(75)
+                    } else {
+                        s.horizon.resolution_scale
+                    }
+                })
+            } else if s.extras.weak_pc_mode {
+                s.horizon.resolution_scale.min(75)
+            } else {
+                s.horizon.resolution_scale
+            };
             r.set_world_post(
-                s.horizon.resolution_scale as f32 / 100.0,
+                active_scale as f32 / 100.0,
                 s.horizon.fxaa,
                 s.horizon.taa,
                 s.horizon.upscaling.ratio(),

@@ -2262,7 +2262,7 @@ impl Game<'_> {
         };
         lists.lock().unwrap().bans.add(BanEntry::new(
             user,
-            Some("Horizon anticheat".into()),
+            Some("Phantom anticheat".into()),
             None,
             Some(reason.to_owned()),
         ));

@@ -3,13 +3,30 @@
 //! Phantom friends on LAN / Playit.gg / dedicated servers without Mojang auth.
 
 use super::{Game, lan::LanHost};
+use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use phantom_protocol::packets::{
     configuration::CustomPayload,
     play::{Clientbound, Serverbound},
 };
+use std::io::{Read, Write};
 
 pub const CHANNEL: &str = "phantom:skin_sync";
 const MAX_COMPRESSED: usize = 48 * 1024;
+
+fn compress_bytes(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+    enc.write_all(raw).ok()?;
+    enc.finish().ok()
+}
+
+fn decompress_bytes(comp: &[u8], expected_len: usize) -> Option<Vec<u8>> {
+    let dec = DeflateDecoder::new(comp);
+    let mut out = Vec::with_capacity(expected_len);
+    dec.take((expected_len as u64) + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    if out.len() == expected_len { Some(out) } else { None }
+}
 
 impl Game<'_> {
     /// Client: send local custom offline skin & cape once after joining if `extras.skin_sync` is enabled.
@@ -46,7 +63,9 @@ impl Game<'_> {
         payload.push(flags);
 
         if let Some((rgba, _)) = skin {
-            let comp = lz4_flex::compress_prepend_size(rgba);
+            let Some(comp) = compress_bytes(rgba) else {
+                return;
+            };
             if comp.len() > MAX_COMPRESSED {
                 return;
             }
@@ -54,8 +73,9 @@ impl Game<'_> {
             payload.extend_from_slice(&comp);
         }
         if let Some(rgba) = cape {
-            let comp = lz4_flex::compress_prepend_size(rgba);
-            if comp.len() <= MAX_COMPRESSED {
+            if let Some(comp) = compress_bytes(rgba)
+                && comp.len() <= MAX_COMPRESSED
+            {
                 payload.extend_from_slice(&(comp.len() as u32).to_be_bytes());
                 payload.extend_from_slice(&comp);
             }
@@ -116,7 +136,7 @@ impl Game<'_> {
             return;
         }
         let uuid = u128::from_be_bytes(data[0..16].try_into().unwrap_or([0; 16]));
-        if self.remote.as_ref().is_some_and(|r| r.profile == uuid) {
+        if self.remote.as_ref().is_some_and(|r| r.profile() == uuid) {
             return;
         }
         let flags = data[16];
@@ -134,13 +154,10 @@ impl Game<'_> {
             if pos + len > data.len() {
                 return;
             }
-            let Ok(dec) = lz4_flex::decompress_size_prepended(&data[pos..pos + len]) else {
+            let Some(dec) = decompress_bytes(&data[pos..pos + len], 64 * 64 * 4) else {
                 return;
             };
             pos += len;
-            if dec.len() != 64 * 64 * 4 {
-                return;
-            }
             dec
         } else {
             Vec::new()
@@ -150,9 +167,7 @@ impl Game<'_> {
             let len = u32::from_be_bytes(data[pos..pos + 4].try_into().unwrap_or([0; 4])) as usize;
             pos += 4;
             if pos + len <= data.len() {
-                lz4_flex::decompress_size_prepended(&data[pos..pos + len])
-                    .ok()
-                    .filter(|d| d.len() == 64 * 32 * 4)
+                decompress_bytes(&data[pos..pos + len], 64 * 32 * 4)
             } else {
                 None
             }
@@ -162,8 +177,5 @@ impl Game<'_> {
 
         self.synced_skins
             .insert(uuid, (skin_rgba, is_slim, cape_rgba));
-        if let Some(r) = self.remote.as_mut() {
-            r.skins_dirty = true;
-        }
     }
 }

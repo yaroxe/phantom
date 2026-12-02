@@ -79,7 +79,6 @@ fn pause_buttons(
         (x0 + 4.0, y0 + 50.0, 204.0, "menu.returnToGame", 0, true),
         (x0 + 4.0, y0 + 74.0, 98.0, "gui.advancements", 4, true),
         (x0 + 110.0, y0 + 74.0, 98.0, "gui.stats", 3, true),
-        (x0 + 4.0, y0 + 98.0, 204.0, "horizon.pages.open.mods", 16, true),
     ];
     if additions {
         // addCustomDialogButtons: one full-width button, labelled with the

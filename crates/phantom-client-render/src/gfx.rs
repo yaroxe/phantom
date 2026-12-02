@@ -252,7 +252,7 @@ fn surface_pass<'e>(
         store: wgpu::StoreOp::Store,
     };
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("Horizon world, pack terrain"),
+        label: Some("Phantom world, pack terrain"),
         color_attachments: &[
             Some(wgpu::RenderPassColorAttachment {
                 view,
@@ -291,7 +291,7 @@ fn world_pass_after_culling<'e>(
     name: &str,
 ) -> wgpu::RenderPass<'e> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("Horizon world, after culling"),
+        label: Some("Phantom world, after culling"),
         timestamp_writes: timing.and_then(|t| t.writes(name)),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
@@ -1355,6 +1355,10 @@ pub struct Renderer {
     indirect_capacity: u64,
     /// Indirect draws may set `first_instance` (the section origin).
     pub multi_draw: bool,
+    /// True when the GPU is integrated, software, or a legacy 2010–2016 low-end chip.
+    weak_gpu: bool,
+    /// Throttle animated block/item texture atlas updates (every 3rd tick) on weak PCs.
+    animate_throttle: bool,
     /// Per-frame scratch, kept to avoid allocating every frame.
     visible: Vec<resident::Visible>,
     visible_lods: Vec<lod::Visible>,
@@ -1803,8 +1807,8 @@ fn mip_chain(
     let layer_bytes = (size * size * 4) as usize;
     // Exactly the chain's size: cached animation frames count their capacity.
     let chain_bytes: usize = (0..levels).map(|l| layer_bytes >> (2 * l)).sum();
-    let mut out = Vec::with_capacity(chain_bytes * layers as usize);
-    for layer in 0..layers as usize {
+    let total_layers = layers as usize;
+    let build_layer = |layer: usize, dst: &mut [u8]| {
         let base = crate::mipmap::Image {
             width: size,
             height: size,
@@ -1818,6 +1822,7 @@ fn mip_chain(
             .copied()
             .unwrap_or_default();
         let has_transparent = s.has_transparent || base.pixels.iter().any(|p| p[3] == 0);
+        let mut cursor = 0usize;
         for image in crate::mipmap::generate(
             base,
             levels - 1,
@@ -1826,10 +1831,36 @@ fn mip_chain(
                 ..s
             },
         ) {
-            out.extend(image.pixels.iter().flatten());
+            let flat: &[u8] = bytemuck::cast_slice(&image.pixels);
+            dst[cursor..cursor + flat.len()].copy_from_slice(flat);
+            cursor += flat.len();
+        }
+    };
+    let mut out = vec![0u8; chain_bytes * total_layers];
+    if total_layers >= 16 && chain_bytes > 0 {
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get().clamp(2, 8))
+            .min(total_layers);
+        let chunk_layers = total_layers.div_ceil(threads);
+        let chunk_bytes = chunk_layers * chain_bytes;
+        std::thread::scope(|scope| {
+            for (worker_idx, chunk) in out.chunks_mut(chunk_bytes).enumerate() {
+                let start_layer = worker_idx * chunk_layers;
+                let count = chunk.len() / chain_bytes;
+                scope.spawn(move || {
+                    for local in 0..count {
+                        let off = local * chain_bytes;
+                        build_layer(start_layer + local, &mut chunk[off..off + chain_bytes]);
+                    }
+                });
+            }
+        });
+    } else {
+        for layer in 0..total_layers {
+            let off = layer * chain_bytes;
+            build_layer(layer, &mut out[off..off + chain_bytes]);
         }
     }
-    debug_assert_eq!(out.len(), chain_bytes * layers as usize);
     (out, levels)
 }
 /// The wgpu instance options, without wgpu's validation of indirect draws
@@ -2228,6 +2259,39 @@ pub(crate) fn is_broken_haswell_vulkan(info: &wgpu::AdapterInfo) -> bool {
                 | 0x0d00..=0x0d2f // Haswell CRW (Crystal Well)
         ) || ["HSW", "Haswell"].iter().any(|tag| info.name.contains(tag)))
 }
+
+/// Returns `true` for integrated, software, or legacy 2010–2016 GPUs (e.g. Intel HD 4000,
+/// old Radeon HD/R5/R7, GeForce GT) so Phantom can automatically enable low-spec optimizations.
+pub fn is_weak_gpu_adapter(info: &wgpu::AdapterInfo) -> bool {
+    if matches!(
+        info.device_type,
+        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Cpu
+    ) {
+        return true;
+    }
+    let name = info.name.to_ascii_lowercase();
+    [
+        "intel(r) hd",
+        "intel(r) uhd",
+        "intel(r) iris",
+        "hd graphics",
+        "uhd graphics",
+        "radeon(tm) graphics",
+        "radeon (tm) graphics",
+        "radeon hd",
+        "radeon r5",
+        "radeon r7",
+        "radeon (tm) r5",
+        "radeon (tm) r7",
+        "radeon(tm) r5",
+        "radeon(tm) r7",
+        "geforce gt ",
+        "llvmpipe",
+        "swiftshader",
+    ]
+    .iter()
+    .any(|pat| name.contains(pat))
+}
 /// Opens a device on `backends` alone: its surface, adapter and device, or what
 /// stopped it. `allow_nonconformant` is `open_with_retry`'s second try; a
 /// software adapter is taken only when `allow_cpu`.
@@ -2301,7 +2365,8 @@ async fn open_backend(
                 | wgpu::Features::VERTEX_WRITABLE_STORAGE
                 | wgpu::Features::CLEAR_TEXTURE
                 | wgpu::Features::TEXTURE_ATOMIC
-                | wgpu::Features::FLOAT32_FILTERABLE));
+                | wgpu::Features::FLOAT32_FILTERABLE
+                | wgpu::Features::PIPELINE_CACHE));
     if info.backend == wgpu::Backend::Dx12 {
         features.remove(
             wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
@@ -2718,7 +2783,7 @@ impl Renderer {
         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
         let gpu_timer = timing::GpuTimer::new(&device, &queue);
         let shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon terrain"),
+            label: Some("Phantom terrain"),
             source: wgpu::ShaderSource::Wgsl(include_str!("terrain.wgsl").into()),
         });
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
@@ -2742,7 +2807,7 @@ impl Renderer {
             ("SPRITE_SPLIT", f64::from(split)),
         ];
         let bindings = kept.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Horizon terrain bindings"),
+            label: Some("Phantom terrain bindings"),
             entries: &[
                 entry(
                     0,
@@ -2800,7 +2865,7 @@ impl Renderer {
             ],
         });
         let layout = kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Horizon terrain layout"),
+            label: Some("Phantom terrain layout"),
             bind_group_layouts: &[Some(&bindings)],
             ..Default::default()
         });
@@ -3190,7 +3255,7 @@ impl Renderer {
         );
         drop(terrain_step);
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Horizon globals"),
+            label: Some("Phantom globals"),
             size: std::mem::size_of::<Globals>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -3367,7 +3432,7 @@ impl Renderer {
             hdr_stats::EmissionStats::new(&device, split, sprite_textures.len() as u32);
         let group = terrain_group(
             &device,
-            "Horizon terrain resources",
+            "Phantom terrain resources",
             &bindings,
             &globals,
             &sprite_views,
@@ -3545,11 +3610,11 @@ impl Renderer {
         hud.atlas_texture = Some(atlas.clone());
         let entity_step = crate::spans::startup::step("renderer.entity_pipelines");
         let entity_shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon entities"),
+            label: Some("Phantom entities"),
             source: wgpu::ShaderSource::Wgsl(entity_shader().into()),
         });
         let static_entity_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon static block entities"),
+            label: Some("Phantom static block entities"),
             source: wgpu::ShaderSource::Wgsl(static_entity_shader().into()),
         });
         let entity_bindings = kept.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -4335,7 +4400,7 @@ impl Renderer {
             ..Default::default()
         });
         let border_shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon world border"),
+            label: Some("Phantom world border"),
             source: wgpu::ShaderSource::Wgsl(include_str!("border.wgsl").into()),
         });
         let border_attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2];
@@ -4395,7 +4460,7 @@ impl Renderer {
             cache: None,
         });
         let screen_shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon screen effects"),
+            label: Some("Phantom screen effects"),
             source: wgpu::ShaderSource::Wgsl(include_str!("screen.wgsl").into()),
         });
         let screen_attributes =
@@ -4550,7 +4615,7 @@ impl Renderer {
         let (solid, solid_opaque, solid_cutout, solid_mirror) = match &flat {
             Some(f) => {
                 let pulled_layout = kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Horizon terrain layout (pulled)"),
+                    label: Some("Phantom terrain layout (pulled)"),
                     bind_group_layouts: &[Some(&bindings), Some(&f.draw_layout)],
                     ..Default::default()
                 });
@@ -4598,7 +4663,16 @@ impl Renderer {
                 .get_downlevel_capabilities()
                 .flags
                 .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
-        let batchable = translucent_batchable(&adapter.get_info(), multi_draw);
+        let adapter_info = adapter.get_info();
+        let weak_gpu = is_weak_gpu_adapter(&adapter_info);
+        if weak_gpu {
+            log::info!(
+                "Phantom renderer: weak/integrated GPU detected ({}, {:?}); enabling low-spec defaults",
+                adapter_info.name,
+                adapter_info.device_type
+            );
+        }
+        let batchable = translucent_batchable(&adapter_info, multi_draw);
         crate::graphics::offer_translucent_batching(batchable);
         let translucent_batching = batchable && translucent_batching;
         let gpu_culling_offer = gpu_culling::offer(
@@ -4737,7 +4811,7 @@ impl Renderer {
             translucent_mark,
             flat_on: flat.is_some(),
             packed_quads,
-            cull_on: cull.is_some(),
+            cull_on: !weak_gpu && cull.is_some(),
             sides_on: true,
             gpu_culling: None,
             gpu_culling_offer,
@@ -4887,6 +4961,8 @@ impl Renderer {
             indirect,
             indirect_capacity: 1024,
             multi_draw,
+            weak_gpu,
+            animate_throttle: weak_gpu,
             visible: Vec::new(),
             visible_lods: Vec::new(),
             shadow_visible: Vec::new(),
@@ -5143,7 +5219,7 @@ impl Renderer {
     fn depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
         device
             .create_texture(&wgpu::TextureDescriptor {
-                label: Some("Horizon depth"),
+                label: Some("Phantom depth"),
                 size: wgpu::Extent3d {
                     width: config.width,
                     height: config.height,
@@ -7189,7 +7265,7 @@ impl Renderer {
         );
         self.group = terrain_group(
             &self.device,
-            "Horizon terrain resources",
+            "Phantom terrain resources",
             &self.terrain_layout,
             &self.globals,
             &self.sprite_views,
@@ -7353,7 +7429,18 @@ impl Renderer {
         self.lightmap_pixels = pixels;
         self.lightmap_uploaded = true;
     }
+    pub fn is_weak_gpu(&self) -> bool {
+        self.weak_gpu
+    }
+
+    pub fn set_animate_throttle(&mut self, throttle: bool) {
+        self.animate_throttle = self.weak_gpu || throttle;
+    }
+
     fn animate(&mut self, encoder: &mut wgpu::CommandEncoder, tick: u64, cull_inactive: bool) {
+        if (self.weak_gpu || self.animate_throttle) && tick % 3 != 0 {
+            return;
+        }
         let active = cull_inactive.then_some(&self.active_animated_layers[..]);
         self.animations.animate(
             encoder,
@@ -7445,7 +7532,7 @@ impl Renderer {
             let mut encoder = section_copies.unwrap_or_else(|| {
                 self.device
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("Horizon atlas patches"),
+                        label: Some("Phantom atlas patches"),
                     })
             });
             self.hud
@@ -7709,7 +7796,7 @@ impl Renderer {
         let mut encoder = section_copies.unwrap_or_else(|| {
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Horizon frame"),
+                    label: Some("Phantom frame"),
                 })
         });
         // Horizon's own passes are timed like a shader pack's, from the frame's first pass.
@@ -9883,7 +9970,7 @@ impl Renderer {
                 },
             })];
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Horizon world"),
+                label: Some("Phantom world"),
                 timestamp_writes: self.own_timing.as_mut().and_then(|t| t.writes("World")),
                 color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -11689,7 +11776,7 @@ pub(crate) fn copy_frame(
     [width, height]: [u32; 2],
 ) -> wgpu::Buffer {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Horizon screenshot"),
+        label: Some("Phantom screenshot"),
         size: u64::from(padded_row(width)) * u64::from(height),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,

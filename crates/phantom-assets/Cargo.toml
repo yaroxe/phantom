@@ -9,7 +9,7 @@ description = "Horizon version-specific model and resource decoding"
 [dependencies]
 phantom-core = { path = "../phantom-core" }
 log = "0.4"
-serde = "1.0.229"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 
 [lints]

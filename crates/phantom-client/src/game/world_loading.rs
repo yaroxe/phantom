@@ -668,6 +668,13 @@ pub(super) fn make_streaming(
         phantom_client::save::dimension_dir(world_root, dim.id()),
         shape,
     ));
+    let stream_threads = if settings.extras.weak_pc_mode
+        || std::thread::available_parallelism().is_ok_and(|n| n.get() <= 4)
+    {
+        res.threads().min(2)
+    } else {
+        res.threads()
+    };
     if dim == Dim::End {
         // Migrate before any chunk reader can cache the old block entities. A side file it
         // can't read stays where it is and costs only its old exits: the End still opens.
@@ -754,7 +761,7 @@ pub(super) fn make_streaming(
                 biomes: biomes.clone(),
             }),
             pack.context_with(biomes.clone()),
-            res.threads(),
+            stream_threads,
         )
     } else if let Some(inner) = flat_vanilla
         .as_ref()
@@ -783,7 +790,7 @@ pub(super) fn make_streaming(
                 biomes: biomes.clone(),
             }),
             pack.context_with(biomes.clone()),
-            res.threads(),
+            stream_threads,
         )
     } else if let Some(inner) = flat {
         // A superflat world that neither decorates nor generates structures: its
@@ -797,7 +804,7 @@ pub(super) fn make_streaming(
                 biomes: biomes.clone(),
             }),
             pack.context_with(biomes.clone()),
-            res.threads(),
+            stream_threads,
         )
     } else if options.test_terrain && dim == Dim::Overworld {
         let inner = Arc::new(TestTerrain::new(pack.assets.registry, res.biomes())?);
@@ -809,7 +816,7 @@ pub(super) fn make_streaming(
                 biomes: biomes.clone(),
             }),
             pack.context_with(biomes.clone()),
-            res.threads(),
+            stream_threads,
         )
     } else {
         // WorldOptions.generateStructures, from the world's settings.
@@ -861,7 +868,7 @@ pub(super) fn make_streaming(
                 biomes: biomes.clone(),
             }),
             pack.context_with(biomes.clone()),
-            res.threads(),
+            stream_threads,
         )
     };
     streaming.forced = save.load_forced_chunks();

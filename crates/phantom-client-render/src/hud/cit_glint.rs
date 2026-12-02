@@ -367,7 +367,7 @@ impl CitGlintPass {
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon HUD (CIT glints)"),
+            label: Some("Phantom HUD (CIT glints)"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../hud.wgsl").into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

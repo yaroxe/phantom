@@ -80,11 +80,185 @@ pub struct App {
     pub skin_preview_yaw: f32,
     pub skin_preview_pitch: f32,
     pub skin_preview_dirty: bool,
+    pub cached_skin_raw: Option<(String, image::RgbaImage)>,
+    pub cached_cape_raw: Option<Option<image::RgbaImage>>,
     pub skin_card_cache: HashMap<String, egui::TextureHandle>,
     pub skin_tab_page: usize,
     pub skin_import_input: String,
     pub skin_importing: bool,
+    pub pending_join: Option<String>,
     pub update_state: crate::updater::UpdateState,
+    pub phantom_extras: PhantomExtrasState,
+}
+
+#[derive(Clone)]
+pub struct PhantomExtrasState {
+    pub voice_chat: bool,
+    pub minimap: bool,
+    pub zoom: bool,
+    pub dynamic_lights: bool,
+    pub waypoints: bool,
+    pub p2p_udp: bool,
+    pub skin_sync: bool,
+    pub entity_lod: bool,
+    pub fast_textures: bool,
+    pub quick_menu: bool,
+    pub pipeline_cache: bool,
+    pub dirty_batching: bool,
+    pub dynamic_frame_budget: bool,
+    pub mob_lod: bool,
+    pub drop_cpu_mips: bool,
+    pub minimap_mobs: bool,
+    pub minimap_players: bool,
+    pub minimap_round: bool,
+    pub minimap_rotate: bool,
+    pub item_durability: bool,
+    pub frustum_streaming: bool,
+    pub weak_pc_mode: bool,
+    pub low_spec_budget: bool,
+    pub fast_boot: bool,
+    pub dynamic_resolution: bool,
+}
+
+impl Default for PhantomExtrasState {
+    fn default() -> Self {
+        Self {
+            voice_chat: true,
+            minimap: true,
+            zoom: true,
+            dynamic_lights: true,
+            waypoints: true,
+            p2p_udp: true,
+            skin_sync: true,
+            entity_lod: true,
+            fast_textures: true,
+            quick_menu: true,
+            pipeline_cache: true,
+            dirty_batching: true,
+            dynamic_frame_budget: true,
+            mob_lod: true,
+            drop_cpu_mips: true,
+            minimap_mobs: true,
+            minimap_players: true,
+            minimap_round: false,
+            minimap_rotate: false,
+            item_durability: true,
+            frustum_streaming: true,
+            weak_pc_mode: false,
+            low_spec_budget: true,
+            fast_boot: true,
+            dynamic_resolution: true,
+        }
+    }
+}
+
+impl PhantomExtrasState {
+    fn file_path(game_dir: &Path) -> PathBuf {
+        game_dir.join("horizon-extras.txt")
+    }
+
+    pub fn load(game_dir: &Path) -> Self {
+        let mut s = Self::default();
+        let Ok(raw) = fs::read_to_string(Self::file_path(game_dir)) else {
+            return s;
+        };
+        for line in raw.lines() {
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
+            let b = v.trim().eq_ignore_ascii_case("true");
+            match k.trim() {
+                "voiceChat" => s.voice_chat = b,
+                "minimap" => s.minimap = b,
+                "zoom" => s.zoom = b,
+                "dynamicLights" => s.dynamic_lights = b,
+                "waypoints" => s.waypoints = b,
+                "p2pUdp" => s.p2p_udp = b,
+                "skinSync" => s.skin_sync = b,
+                "entityLod" => s.entity_lod = b,
+                "fastTextures" => s.fast_textures = b,
+                "quickMenu" => s.quick_menu = b,
+                "pipelineCache" => s.pipeline_cache = b,
+                "dirtyBatching" => s.dirty_batching = b,
+                "dynamicFrameBudget" => s.dynamic_frame_budget = b,
+                "mobLod" => s.mob_lod = b,
+                "dropCpuMips" => s.drop_cpu_mips = b,
+                "minimapMobs" => s.minimap_mobs = b,
+                "minimapPlayers" => s.minimap_players = b,
+                "minimapShape" => s.minimap_round = v.trim() == "round",
+                "minimapRotate" => s.minimap_rotate = b,
+                "itemDurability" => s.item_durability = b,
+                "frustumStreaming" => s.frustum_streaming = b,
+                "weakPcMode" => s.weak_pc_mode = b,
+                "lowSpecBudget" => s.low_spec_budget = b,
+                "fastBoot" => s.fast_boot = b,
+                "dynamicResolution" => s.dynamic_resolution = b,
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn save(&self, game_dir: &Path) {
+        let path = Self::file_path(game_dir);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let pairs: [(&str, String); 25] = [
+            ("voiceChat", self.voice_chat.to_string()),
+            ("minimap", self.minimap.to_string()),
+            ("zoom", self.zoom.to_string()),
+            ("dynamicLights", self.dynamic_lights.to_string()),
+            ("waypoints", self.waypoints.to_string()),
+            ("p2pUdp", self.p2p_udp.to_string()),
+            ("skinSync", self.skin_sync.to_string()),
+            ("entityLod", self.entity_lod.to_string()),
+            ("fastTextures", self.fast_textures.to_string()),
+            ("quickMenu", self.quick_menu.to_string()),
+            ("pipelineCache", self.pipeline_cache.to_string()),
+            ("dirtyBatching", self.dirty_batching.to_string()),
+            ("dynamicFrameBudget", self.dynamic_frame_budget.to_string()),
+            ("mobLod", self.mob_lod.to_string()),
+            ("dropCpuMips", self.drop_cpu_mips.to_string()),
+            ("minimapMobs", self.minimap_mobs.to_string()),
+            ("minimapPlayers", self.minimap_players.to_string()),
+            ("minimapShape", if self.minimap_round { "round" } else { "square" }.into()),
+            ("minimapRotate", self.minimap_rotate.to_string()),
+            ("itemDurability", self.item_durability.to_string()),
+            ("frustumStreaming", self.frustum_streaming.to_string()),
+            ("weakPcMode", self.weak_pc_mode.to_string()),
+            ("lowSpecBudget", self.low_spec_budget.to_string()),
+            ("fastBoot", self.fast_boot.to_string()),
+            ("dynamicResolution", self.dynamic_resolution.to_string()),
+        ];
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let mut seen = [false; 25];
+        let mut lines: Vec<String> = existing
+            .lines()
+            .map(|line| {
+                if let Some((k, _)) = line.split_once(':') {
+                    let kt = k.trim();
+                    for (i, (key, val)) in pairs.iter().enumerate() {
+                        if kt == *key {
+                            seen[i] = true;
+                            return format!("{key}:{val}");
+                        }
+                    }
+                }
+                line.to_string()
+            })
+            .collect();
+        for (i, (key, val)) in pairs.iter().enumerate() {
+            if !seen[i] {
+                lines.push(format!("{key}:{val}"));
+            }
+        }
+        let mut out = lines.join("\n");
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = fs::write(&path, out);
+    }
 }
 
 impl App {
@@ -103,6 +277,7 @@ impl App {
             }
         });
 
+        let phantom_extras = PhantomExtrasState::load(cfg.game_dir());
         App {
             javas: java::detect(cfg.game_dir()),
             versions: launch::installed_versions(cfg.game_dir()),
@@ -134,17 +309,22 @@ impl App {
             skin_preview_yaw: 25.0,
             skin_preview_pitch: 10.0,
             skin_preview_dirty: true,
+            cached_skin_raw: None,
+            cached_cape_raw: None,
             skin_card_cache: HashMap::new(),
             skin_tab_page: 0,
             skin_import_input: String::new(),
             skin_importing: false,
+            pending_join: None,
             update_state: crate::updater::UpdateState::Idle,
+            phantom_extras,
         }
     }
 
     pub fn rescan(&mut self) {
         self.javas = java::detect(self.cfg.game_dir());
         self.versions = launch::installed_versions(self.cfg.game_dir());
+        self.phantom_extras = PhantomExtrasState::load(self.cfg.game_dir());
     }
 
     pub fn entries(&self) -> Vec<(String, &'static str)> {
@@ -164,6 +344,10 @@ impl App {
     }
 
     pub fn start_play(&mut self, ctx: &egui::Context) {
+        self.start_play_server(ctx, None);
+    }
+
+    pub fn start_play_server(&mut self, ctx: &egui::Context, server: Option<String>) {
         self.launching = true;
         self.status = None;
         let (cfg, tx, ctx) = (self.cfg.clone(), self.tx.clone(), ctx.clone());
@@ -178,7 +362,7 @@ impl App {
                 ctx.request_repaint();
                 return;
             }
-            let _ = tx.send(Msg::Launch(launch::play(&cfg)));
+            let _ = tx.send(Msg::Launch(launch::play_server(&cfg, server.as_deref())));
             ctx.request_repaint();
         });
     }
@@ -220,6 +404,18 @@ impl App {
             .unwrap_or_else(|| id.clone());
 
         thread::spawn(move || {
+            if kind == Kind::Modpack {
+                let game_dir = dest.parent().unwrap_or(&dest).to_path_buf();
+                let res = modrinth::install_mrpack(&id, &loader, &ver, &game_dir, |done, total, name| {
+                    let _ = tx.send(Msg::LaunchStatus(format!(
+                        "Установка модпака ({done}/{total}): {name}"
+                    )));
+                    ctx.request_repaint();
+                });
+                let _ = tx.send(Msg::Download(id, res));
+                ctx.request_repaint();
+                return;
+            }
             let res = modrinth::download(&id, kind, &loader, &ver, &dest);
             if let Ok(ref filename) = res {
                 let downloaded_file = dest.join(filename);
@@ -257,6 +453,9 @@ impl App {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(addr) = self.pending_join.take() {
+            self.start_play_server(ctx, Some(addr));
+        }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::LaunchStatus(s) => {
@@ -999,11 +1198,122 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui, t: f32) {
-        heading(ui, t, "НАСТРОЙКИ", "Память, папки и Java");
+        heading(ui, t, "НАСТРОЙКИ", "Функции Phantom, память, папки и Java");
         let mut changed = false;
+        let mut extras_changed = false;
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .show(ui, |ui| {
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("ФУНКЦИИ И ОПТИМИЗАЦИЯ PHANTOM")
+                                .color(theme::YELLOW)
+                                .strong(),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(outline_button("ВКЛЮЧИТЬ ВСЁ ПО УМОЛЧАНИЮ")).clicked() {
+                                self.phantom_extras = PhantomExtrasState::default();
+                                extras_changed = true;
+                            }
+                        });
+                    });
+                    ui.label(muted("Все настройки сохраняются в horizon-extras.txt и доступны в игре по клавише O."));
+                    ui.add_space(6.);
+                    egui::Grid::new("phantom_extras_grid")
+                        .num_columns(2)
+                        .spacing([24., 6.])
+                        .show(ui, |ui| {
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.voice_chat, "Голосовой чат (микрофон)")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.minimap, "Миникарта в HUD")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.zoom, "Приближение камеры (клавиша C)")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.dynamic_lights, "Динамический свет (факел в руке)")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.waypoints, "Точки на карте (Waypoints)")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.p2p_udp, "Быстрый P2P UDP транспорт")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.skin_sync, "Синхронизация скинов")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.entity_lod, "Умный LOD сущностей (>48/64 бл.)")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.fast_textures, "Быстрая загрузка текстур и кэш")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.quick_menu, "Быстрое оверлей-меню (O + 1..8)")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.pipeline_cache, "Дисковый кэш шейдеров (GPU)")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.dirty_batching, "Пакетный пересчёт секций")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.dynamic_frame_budget, "Адаптивный бюджет кадра")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.mob_lod, "LOD далёких мобов (>48 бл.)")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.drop_cpu_mips, "Очистка CPU-копий текстур")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.frustum_streaming, "Приоритет чанков при полёте")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.minimap_mobs, "Карта: Иконки мобов")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.minimap_players, "Карта: Иконки игроков")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.minimap_round, "Карта: Круглая рамка")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.minimap_rotate, "Карта: Поворот за камерой")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.item_durability, "Прочность предметов при наведении")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.fast_boot, "Быстрый вход в мир и старт")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.low_spec_budget, "Лимит частиц и предметов (FPS)")
+                                .changed();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.dynamic_resolution, "Динамическое разрешение при лагах")
+                                .changed();
+                            ui.end_row();
+                            extras_changed |= ui
+                                .checkbox(&mut self.phantom_extras.weak_pc_mode, "Режим слабого ПК (i3 / 2015)")
+                                .changed();
+                            ui.end_row();
+                        });
+                });
                 card(ui, |ui| {
                     let max_ram = crate::config::total_ram_gb();
                     ui.label(muted(&format!("ОПЕРАТИВНАЯ ПАМЯТЬ (RAM) ДЛЯ JAVA (ВСЕГО В ПК: {max_ram} GB)")));
@@ -1050,6 +1360,10 @@ impl App {
             });
         if changed {
             self.cfg.save();
+            self.phantom_extras = PhantomExtrasState::load(self.cfg.game_dir());
+        }
+        if extras_changed {
+            self.phantom_extras.save(self.cfg.game_dir());
         }
     }
 }
@@ -1178,7 +1492,12 @@ fn tab_icon(p: &Painter, tab: Tab, c: Pos2, col: Color32) {
         }
         Tab::Mods => {
             p.circle_stroke(c, 7., s);
-            for a in [0.0f32, 1.57, 3.14, 4.71] {
+            for a in [
+                0.0f32,
+                std::f32::consts::FRAC_PI_2,
+                std::f32::consts::PI,
+                std::f32::consts::PI + std::f32::consts::FRAC_PI_2,
+            ] {
                 p.line_segment(
                     [
                         pos2(c.x + a.cos() * 7., c.y + a.sin() * 7.),

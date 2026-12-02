@@ -133,7 +133,7 @@ impl AnimationMetadata {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AnimationClip {
     sequence: Vec<(u32, u32)>,
     ends: Vec<u64>,

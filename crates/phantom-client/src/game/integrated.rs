@@ -562,12 +562,14 @@ impl Game<'_> {
         self.connect_local(pipe, &player)?;
         if let Some(r) = self.remote.as_mut() {
             r.save_folder = Some(folder.clone());
-            // `new LevelLoadTracker(newWorld ? 500L : 0L)`.
-            r.level_load = phantom_client::level_loading::LevelLoadTracker::new(if new_world {
-                phantom_client::level_loading::LEVEL_LOAD_CLOSE_DELAY_MS
-            } else {
-                0
-            });
+            // `new LevelLoadTracker(newWorld ? 500L : 0L)` — skipped when `fast_boot` is enabled.
+            r.level_load = phantom_client::level_loading::LevelLoadTracker::new(
+                if new_world && !self.settings.extras.fast_boot {
+                    phantom_client::level_loading::LEVEL_LOAD_CLOSE_DELAY_MS
+                } else {
+                    0
+                },
+            );
         }
         // IntegratedServer.getWorldScreenshotFile: the client grabs the frame
         // the Select World list shows, and needs the save folder for it.
@@ -876,7 +878,13 @@ impl Game<'_> {
         view.start(Stage::LoadInitialChunks, 0);
         view.finish(Stage::LoadInitialChunks);
         let _ = ready.send(Ok((pipe, self.level.name.clone())));
-        startup::time("server.settle_spawn", || self.settle_spawn())
+        let saved_radius = self.streaming.radius;
+        if self.settings.extras.fast_boot {
+            self.streaming.radius = saved_radius.min(2);
+        }
+        let res = startup::time("server.settle_spawn", || self.settle_spawn());
+        self.streaming.radius = saved_radius;
+        res
     }
 
     /// `MinecraftServer.stopServer`: the players are saved and sent away,

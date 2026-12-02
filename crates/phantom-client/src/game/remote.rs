@@ -5975,13 +5975,20 @@ impl Game<'_> {
             .filter(|(_, m)| &*m.kind.id == "minecraft:player")
             .map(|(i, m)| (m.id, i))
             .collect();
+        let cam_pos = self.player.as_ref().map(|p| p.position);
         for (id, uuid) in level {
             let Some(&i) = players.get(&id) else {
                 continue;
             };
             let (skin, is_slim) = self.drawn_skin(uuid, skin_of(&skins, uuid));
             let kind = self.mobs[i].kind.clone();
-            let skin_3d = self.skin_3d_model(&kind, &skin, is_slim);
+            let far_lod = self.settings.extras.entity_lod
+                && cam_pos.is_some_and(|c| self.mobs[i].position.distance_squared(c) > 48.0 * 48.0);
+            let skin_3d = if far_lod {
+                None
+            } else {
+                self.skin_3d_model(&kind, &skin, is_slim)
+            };
             let cape = capes.get(&uuid).filter(|c| self.again_skin(c)).cloned();
             let mob = &mut self.mobs[i];
             mob.skin = Some(skin);
@@ -10443,7 +10450,7 @@ impl Game<'_> {
                 }));
                 self.chat_line(
                     phantom_client::text::Text::literal(format!(
-                        "(Horizon cannot show {menu} screens yet)"
+                        "(Phantom cannot show {menu} screens yet)"
                     )),
                     phantom_client::chat::ChatSource::Client,
                 );

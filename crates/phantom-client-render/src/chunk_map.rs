@@ -255,6 +255,7 @@ impl ChunkMap {
         self.ring.insert(cx, cz, chunk);
     }
     pub fn get_mut(&mut self, key: &Key) -> Option<&mut Arc<Chunk>> {
+        self.ring.remove(key.0, key.1);
         self.columns.get_mut(key)
     }
     pub fn values_mut(&mut self) -> ValuesMut<'_, Key, Arc<Chunk>> {

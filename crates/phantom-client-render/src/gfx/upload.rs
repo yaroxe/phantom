@@ -5,8 +5,8 @@
 //! few mapped buffers and records the copies into the frame's encoder instead.
 use std::num::NonZeroU64;
 
-/// Large enough for a tick of animated sprites at 16x16 with every mip level.
-const CHUNK: u64 = 1 << 20;
+/// Large enough for a tick of animated sprites and HD resource-pack uploads.
+const CHUNK: u64 = 2 << 20;
 
 pub struct Uploads {
     belt: wgpu::util::StagingBelt,

@@ -2535,11 +2535,12 @@ impl Game<'_> {
                 }
             }
         }
+        let always_durability = !nested && self.settings.extras.item_durability;
         if display.shows("minecraft:damage")
             && let Some(info) = item_info
             && info.max_damage > 0
-            && stack.damage > 0
-            && advanced
+            && (stack.damage > 0 || always_durability)
+            && (advanced || always_durability)
         {
             // `item.durability`, in the selected language.
             lines.push((

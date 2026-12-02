@@ -354,8 +354,8 @@ struct MeshPool {
     bytes: usize,
 }
 impl MeshPool {
-    const BYTES: usize = 16 << 20;
-    const COUNT: usize = 128;
+    const BYTES: usize = 48 << 20;
+    const COUNT: usize = 384;
     fn take(&mut self) -> SectionMesh {
         let mesh = self.meshes.pop().unwrap_or_default();
         self.bytes -= mesh.capacity_bytes();
@@ -498,6 +498,8 @@ pub struct Streaming {
     deferred: Vec<Done>,
     sequence: u64,
     pub center: (i32, i32),
+    /// Normalized XZ look direction for flight/sprint forward chunk priority (`frustum_streaming`).
+    pub look_dir: Option<[f32; 2]>,
     /// The view distance around `center`; below 0, no area there (a dedicated
     /// server nobody is on).
     pub radius: i32,
@@ -1096,6 +1098,7 @@ impl Streaming {
             deferred: Vec::new(),
             sequence: 0,
             center: (0, 0),
+            look_dir: None,
             radius: 8,
             forced: HashSet::new(),
             mod_forced: HashSet::new(),
@@ -1430,7 +1433,21 @@ impl Streaming {
     }
     /// The order jobs around the player run in, lowest first.
     fn distance(&self, x: i32, z: i32) -> i64 {
-        self.ranges().priority(x, z)
+        let base = self.ranges().priority(x, z);
+        if let Some([lx, lz]) = self.look_dir {
+            let dx = (x - self.center.0) as f32;
+            let dz = (z - self.center.1) as f32;
+            let len_sq = dx * dx + dz * dz;
+            if len_sq > 4.0 {
+                let dot = (dx * lx + dz * lz) / len_sq.sqrt();
+                if dot > 0.35 {
+                    return base * 3 / 4;
+                } else if dot < -0.15 {
+                    return base.saturating_mul(2);
+                }
+            }
+        }
+        base
     }
     /// The 3x3 a light job reads: the finished columns, and for a neighbour
     /// that will not finish (past the area), its decorated proto chunk, as
