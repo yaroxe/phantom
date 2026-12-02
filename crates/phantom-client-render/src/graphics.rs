@@ -783,7 +783,7 @@ impl Default for Graphics {
             lod_distance: 0,
             far_detail: FarDetail::Full,
             blue_map: crate::bluemap::Settings::default(),
-            cave_culling: true,
+            cave_culling: false,
             gpu_culling: false,
             entity_culling: EntityCullingMode::Asynchronous,
             entity_culling_precheck: 64,

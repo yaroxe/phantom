@@ -4811,7 +4811,7 @@ impl Renderer {
             translucent_mark,
             flat_on: flat.is_some(),
             packed_quads,
-            cull_on: !weak_gpu && cull.is_some(),
+            cull_on: cull.is_some() && matches!(cull_env.as_deref(), Ok("1" | "all" | "shader")),
             sides_on: true,
             gpu_culling: None,
             gpu_culling_offer,

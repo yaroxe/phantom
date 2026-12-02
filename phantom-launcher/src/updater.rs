@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_VERSION: &str = "v1.2.0";
+pub const CURRENT_VERSION: &str = "v1.2.2";
 const GITHUB_API_URL: &str = "https://api.github.com/repos/yaroxe/phantom/releases/latest";
 const USER_AGENT: &str = "PhantomLauncher/1.1";
 
